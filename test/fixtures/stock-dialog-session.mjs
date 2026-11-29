@@ -79,6 +79,7 @@ const {session} = await createAgentSession({cwd: process.cwd(), agentDir: proces
 // The SDK owns the real extension runner. This controlled UI replaces only the
 // terminal renderer, so standard ctx.ui calls can race genuine Paseo decisions.
 function localDialog(title, _options, settings) {
+  if (process.env.DIALOG_KIND_FILE) appendFileSync(process.env.DIALOG_KIND_FILE, JSON.stringify({title, blockedKind: settings?.blockedKind ?? null}) + "\n");
   if (title === "Disconnected fixture") return Promise.resolve("One");
   return new Promise(resolve => {
     let finished = false;

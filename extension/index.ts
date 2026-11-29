@@ -420,8 +420,11 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       if (!remoteUiConnected()) return original.confirm.call(ui, title, message, settings);
       // Pi's boolean confirm collapses No and Escape; its original selector
       // preserves cancellation so Paseo receives deny rather than a No answer.
+      // Pi 1.6.1+ reports a confirm as a permission and a select as a question
+      // (OSC 7501); keep the confirm's kind. Older Pi ignores the option.
       const value = await mirror({ method: "confirm", title, message },
-        signal => original.select.call(ui, `${title}\n${message}`, ["Yes", "No"], { ...settings, signal }), settings);
+        signal => original.select.call(ui, `${title}\n${message}`, ["Yes", "No"],
+          { ...settings, blockedKind: settings?.blockedKind ?? "permission", signal }), settings);
       return value === "Yes";
     };
     // Other extensions' notifications also reach Paseo while it is attached.
