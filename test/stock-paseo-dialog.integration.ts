@@ -38,6 +38,7 @@ test("stock Paseo questions deliver each decision once to the original Pi callba
   const agent = path.join(home, ".pi", "agent"), sessionFile = path.join(temporary, "session.jsonl");
   const readyFile = path.join(temporary, "ready"), receiptFile = path.join(temporary, "receipts.jsonl");
   const releaseFile = path.join(temporary, "release"), paseoHome = path.join(temporary, "paseo");
+  const kindFile = path.join(temporary, "dialog-kinds.jsonl");
   await Promise.all([home, cwd, runtime, agent].map(directory => mkdir(directory, { recursive: true })));
   await writeFile(path.join(agent, "settings.json"), JSON.stringify({ packages: [], autoCompact: false }));
   const isolatedEnv = {
@@ -47,7 +48,7 @@ test("stock Paseo questions deliver each decision once to the original Pi callba
     XDG_DATA_HOME: path.join(home, ".local", "share"), PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     PASEO_CLI: paseoCli!, PASEO_HOME: paseoHome, PASEO_HOST: "",
-    DIALOG_READY_FILE: readyFile, DIALOG_RECEIPT_FILE: receiptFile, DIALOG_RELEASE_FILE: releaseFile,
+    DIALOG_READY_FILE: readyFile, DIALOG_RECEIPT_FILE: receiptFile, DIALOG_RELEASE_FILE: releaseFile, DIALOG_KIND_FILE: kindFile,
     DIALOG_SESSION_FILE: sessionFile, BRIDGE_NATIVE_EXTENSION: process.env.BRIDGE_NATIVE_EXTENSION ?? path.join(root, "extension/index.ts"),
     BRIDGE_PI_SDK: sdkPath,
   };
@@ -183,6 +184,11 @@ test("stock Paseo questions deliver each decision once to the original Pi callba
         assert.deepEqual(await receipts(), [{key: "disconnected", method: "select", value: "One"}, receipt], "late and duplicate answers must not resume the callback twice");
       }
     }
+    // Pi 1.6.1+ shows a confirm as a permission request, not a question, in
+    // terminal program status; the bridge's mirrored confirm must keep that.
+    const kinds = (await readFile(kindFile, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(kinds.filter(kind => kind.title.startsWith("Confirm fixture")).map(kind => kind.blockedKind), ["permission", "permission"]);
+    assert.deepEqual(kinds.filter(kind => kind.title === "Choose fixture").map(kind => kind.blockedKind), [null]);
     for (const scenario of [
       {method: "local", expected: "One"},
       {method: "race", expected: "Two"},
