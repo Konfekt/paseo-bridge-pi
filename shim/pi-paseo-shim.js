@@ -12,6 +12,7 @@ import {
 	matchingRuntimeRecords,
 } from "./runtime-registry.js";
 import { createSessionHost, terminalEndpoints, tryConnect } from "./session-host.js";
+import { withLoginShellEnv } from "./login-shell-env.js";
 const args = process.argv.slice(2);
 
 function extractSessionArg(argv) {
@@ -23,8 +24,8 @@ function extractSessionArg(argv) {
 	return null;
 }
 
-function resolveRealPi() {
-	const override = process.env.PI_REAL_BIN;
+function resolveRealPi(env) {
+	const override = env.PI_REAL_BIN;
 	if (override) {
 		if (
 			override.endsWith(".js") ||
@@ -35,7 +36,7 @@ function resolveRealPi() {
 		}
 		return { command: override, prefix: [] };
 	}
-	const pathDirs = (process.env.PATH ?? "")
+	const pathDirs = (env.PATH ?? "")
 		.split(path.delimiter)
 		.filter(Boolean);
 	const names =
@@ -74,12 +75,13 @@ function resolveRealPi() {
 }
 
 /** Paseo's metadata helpers run a plain Pi child, never a shared session. */
-function passthrough() {
-	const real = resolveRealPi();
+function passthrough(env) {
+	const real = resolveRealPi(env);
 	if (!real)
 		throw new Error("Could not locate the real Pi executable. Set PI_REAL_BIN to its executable or cli.js.");
 	const child = spawn(real.command, [...real.prefix, ...args], {
 		stdio: ["pipe", "pipe", "pipe"],
+		env,
 	});
 	let stopping = false;
 	let killTimer;
@@ -116,7 +118,7 @@ function passthrough() {
 }
 
 function spawnPi(childArgs, env) {
-	const real = resolveRealPi();
+	const real = resolveRealPi(env);
 	if (!real)
 		throw new Error("Could not locate the real Pi executable. Set PI_REAL_BIN to its executable or cli.js.");
 	return spawn(real.command, [...real.prefix, ...childArgs], {
@@ -126,10 +128,11 @@ function spawnPi(childArgs, env) {
 }
 
 async function main() {
+	const env = await withLoginShellEnv(process.env, (message) => process.stderr.write(`pi-paseo-shim: ${message}\n`));
 	// Paseo marks internal metadata generation with --no-session. Check before
 	// attachment lookup so a helper cannot connect to an interactive session.
 	if (args.includes("--no-session")) {
-		passthrough();
+		passthrough(env);
 		return;
 	}
 	let sessionFile = extractSessionArg(args);
@@ -153,9 +156,9 @@ async function main() {
 				records: runtimeRecords,
 			});
 	}
-	if (!terminal && !resolveRealPi())
+	if (!terminal && !resolveRealPi(env))
 		throw new Error("Could not locate the real Pi executable. Set PI_REAL_BIN to its executable or cli.js.");
-	const host = createSessionHost({ args, spawnPi });
+	const host = createSessionHost({ args, spawnPi, env });
 	if (terminal) host.attachTerminal(terminal, sessionFile);
 	else host.startChild(args);
 }

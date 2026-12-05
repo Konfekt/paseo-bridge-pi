@@ -156,8 +156,15 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
 | `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge with its local credential. |
 | `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, for ordinary shim-launched RPC sessions. |
+| `PI_PASEO_BRIDGE_SHELL_ENV=0` | Start Pi from Paseo with the daemon's environment only, without the login shell's variables (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). |
 
 Saved auto-connect preferences live under Pi's configured agent directory in `paseo-bridge/settings.json`.
+
+### Environment of Pi started from Paseo
+
+A Pi that Paseo starts, for a chat opened in the app or a session continued after its terminal closed, runs with the Paseo daemon's environment. A daemon started as a service, at login or by another program lacks what terminals get from the shell's startup files, so MCP servers would miss API keys such as `CONTEXT7_API_KEY`, `${VAR}` values in `mcp.json` would be empty, and `npx` might not be found. The shim therefore runs the login shell (`$SHELL -i -l -c`) once per start, as editors do, and adds the variables it sets that the daemon's environment lacks, appending its missing `PATH` entries. The daemon's values win, so Paseo's provider `env` and per-agent variables still apply. If the shell fails or takes more than 10 seconds, Pi starts with the daemon's environment and the shim reports why on its standard error.
+
+Put keys where a login shell reads them, for example `~/.zshrc`, `~/.bashrc` sourced from `~/.profile`, or `~/.config/fish/config.fish`; variables set only in a terminal emulator's configuration are not seen. Changes reach Pi the next time Paseo starts it. Alternatively set them in the pi provider's `env` in `$PASEO_HOME/config.json`. A terminal Pi keeps its own environment. On Windows the shim uses the daemon's environment.
 
 ### Daemon selection and remote hosts
 
@@ -211,7 +218,7 @@ BRIDGE_NATIVE_PI="$(command -v pi)" TEST_PI_BIN="$(command -v pi)" \
   npm run test:native
 ```
 
-`test/session-host.test.ts` checks the shim against a scripted Pi: command frames, deferred `/btw`, per-session `/autocompact`, takeover once idle, continuation after the terminal closes, and refusal while a disconnected terminal still owns the session. `test/headless-commands.test.ts` runs the pinned Pi in RPC mode through the shim. The stock-daemon test "a chat started in Paseo moves to a terminal Pi and back" creates a chat in Paseo, runs the bridge's commands in it, takes it over with a terminal Pi, reaches that Pi from the same chat, closes the terminal, and continues in Paseo.
+`test/session-host.test.ts` checks the shim against a scripted Pi: command frames, deferred `/btw`, per-session `/autocompact`, takeover once idle, continuation after the terminal closes, and refusal while a disconnected terminal still owns the session. `test/headless-commands.test.ts` runs the pinned Pi in RPC mode through the shim. `test/login-shell-env.test.ts` checks that a Pi the shim starts gets the login shell's variables and `PATH` entries while keeping the daemon's values. The stock-daemon test "a chat started in Paseo moves to a terminal Pi and back" creates a chat in Paseo, runs the bridge's commands in it, takes it over with a terminal Pi, reaches that Pi from the same chat, closes the terminal, and continues in Paseo.
 
 The stock-daemon test runs a published Paseo server of version 0.13.0 or newer in-process, with the CLI of the same version. It uses the real Pi SDK extension runner with a controlled terminal renderer, ordinary `ctx.ui` calls, and the production shim. It checks import, a separate workspace for each session in one folder, deferred import of a new session until Pi saves it, reattachment after a history-only read of an unloaded agent, app and terminal choices, cancellation, Stop and replacement of a turn whose tool ignores cancellation, timeout, reload, pending-question cleanup, and callback delivery after the actual controller response. It uses the development Pi SDK by default; set `BRIDGE_PI_SDK` to another installed package's absolute `dist/index.js` to check that SDK. Tests requiring an executable or provider path are skipped when that environment variable is absent.
 
