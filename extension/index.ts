@@ -184,20 +184,13 @@ function resolvePaseoCli(): string | null {
   const override = process.env.PASEO_CLI;
   if (override && fs.existsSync(override)) return override;
   const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  const names = process.platform === "win32" ? ["paseo.cmd", "paseo.bat", "paseo.exe", "paseo"] : ["paseo"];
   for (const dir of pathDirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate;
-      } catch {
-        // keep scanning
-      }
+    const candidate = path.join(dir, "paseo");
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // keep scanning
     }
-  }
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-    const desktop = path.join(process.env.LOCALAPPDATA, "Programs", "Paseo", "resources", "bin", "paseo.cmd");
-    if (fs.existsSync(desktop)) return desktop;
   }
   return null;
 }
@@ -207,22 +200,9 @@ function paseoHostArgs(): string[] {
 }
 
 function runPaseoCli(cli: string, args: string[], onDone: (code: number | null, output: string) => void): void {
-  let child;
   const password = readPaseoPassword();
   const env = password ? { ...process.env, PASEO_PASSWORD: password } : process.env;
-  if (process.platform === "win32" && !cli.endsWith(".exe")) {
-    // Node refuses to spawn .cmd files without a shell; go through cmd.exe
-    // with /s so the outer quotes survive.
-    const quoted = [cli, ...args].map((a) => `"${a.replaceAll('"', '""')}"`).join(" ");
-    child = spawn("cmd.exe", ["/d", "/s", "/c", `"${quoted}"`], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-      env,
-    });
-  } else {
-    child = spawn(cli, args, { stdio: ["ignore", "pipe", "pipe"], env });
-  }
+  const child = spawn(cli, args, { stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   child.stdout?.on("data", (chunk) => (output += chunk.toString()));
   child.stderr?.on("data", (chunk) => (output += chunk.toString()));
