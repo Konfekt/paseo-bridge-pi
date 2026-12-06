@@ -146,10 +146,7 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | `PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT=0` | Disable auto-connect unless overridden by saved preferences. |
 | `PI_PASEO_BRIDGE_IMPORT_SESSIONS=0` | Disable automatic import. |
 | `PI_PASEO_BRIDGE_DEBUG=1` | Write bridge debug logs, and the shim's RPC traffic to `~/.pi/paseo-bridge/shim-debug.log`. |
-| `PI_PASEO_BRIDGE_HEADLESS_RESUME=0` | When the terminal Pi closes, end the Paseo chat with the resume command instead of continuing it in a background Pi. |
-| `PI_PASEO_BRIDGE_TAKEOVER_WAIT_MS` | How long the shim waits for a terminal to attach after a takeover before resuming the background Pi; default 30000. |
 | `PI_PASEO_BRIDGE_NOTIFICATIONS=0` | Keep extension notifications in the terminal instead of also showing them in Paseo. |
-| `PI_PASEO_BRIDGE_FORCE=1` | Permit activation outside terminal UI mode for tests. |
 | `PASEO_CLI` | Select the Paseo CLI executable. |
 | `PASEO_HOME` | Select the local daemon's home, as for Paseo itself. Registration writes `$PASEO_HOME/config.json`. |
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
