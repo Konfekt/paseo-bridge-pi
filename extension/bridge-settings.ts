@@ -36,32 +36,11 @@ export function isImportEnabled(): boolean {
   return environmentBoolean("PI_PASEO_BRIDGE_IMPORT_SESSIONS");
 }
 
-function assertMutableTarget(file: string): void {
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  // Do not follow or replace a declaratively managed symlink, even if its
-  // parent is writable. Mode checks also protect read-only files when root.
-  if (stat.isSymbolicLink() || !stat.isFile() || !(stat.mode & 0o222)) {
-    throw new Error(`Refusing to update immutable or symlinked file ${file}; change its declarative configuration instead.`);
-  }
-  fs.accessSync(file, fs.constants.W_OK);
-}
-
 export function writeMutableJson(file: string, value: Record<string, unknown>): void {
   let temporary: string | undefined;
   try {
-    assertMutableTarget(file);
     const directory = path.dirname(file);
     fs.mkdirSync(directory, { recursive: true });
-    if (!(fs.statSync(directory).mode & 0o222)) {
-      throw new Error(`Refusing to update immutable directory ${directory}; change its declarative configuration instead.`);
-    }
-    fs.accessSync(directory, fs.constants.W_OK);
     const temporaryPath = path.join(directory, `.settings-${process.pid}-${randomBytes(8).toString("hex")}.tmp`);
     const fd = fs.openSync(temporaryPath, "wx", 0o600);
     temporary = temporaryPath;
@@ -71,13 +50,10 @@ export function writeMutableJson(file: string, value: Record<string, unknown>): 
     } finally {
       fs.closeSync(fd);
     }
-    assertMutableTarget(file);
-    // Same-directory rename atomically replaces the file, never writes through
-    // its target. Recheck above also refuses a newly installed managed symlink.
     fs.renameSync(temporary, file);
     temporary = undefined;
   } catch (error) {
-    throw new Error(`Cannot save ${file}: ${error instanceof Error ? error.message : String(error)}. Keep mutable preferences writable; manage immutable configuration declaratively.`);
+    throw new Error(`Cannot save ${file}: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
     if (temporary) {
       try { fs.unlinkSync(temporary); } catch { /* preserve the original failure */ }
@@ -87,7 +63,6 @@ export function writeMutableJson(file: string, value: Record<string, unknown>): 
 
 export function writeBridgeSettings(patch: Record<string, unknown>): void {
   const file = bridgeSettingsFile();
-  assertMutableTarget(file);
   let current: Record<string, unknown> = {};
   try {
     current = readSettings(file);

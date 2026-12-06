@@ -138,7 +138,7 @@ Each imported session gets its own Paseo workspace in the session's directory, b
 
 ## Configuration
 
-Local TCP and socket connections import, inspect and reattach through Paseo's WebSocket API without requiring its CLI on the terminal's `PATH`. For relay or SSH targets, put `paseo` on `PATH` or set `PASEO_CLI` to its executable path. Failed imports retry with backoff capped at one minute, including when the daemon starts after Pi. Registration requires writable Paseo configuration. Existing unrelated configuration is preserved; symlinked or immutable configuration is not rewritten. Reinstalling a moved checkout updates a recognized bridge shim command to its current path.
+Local TCP and socket connections import, inspect and reattach through Paseo's WebSocket API without requiring its CLI on the terminal's `PATH`. For relay or SSH targets, put `paseo` on `PATH` or set `PASEO_CLI` to its executable path. Failed imports retry with backoff capped at one minute, including when the daemon starts after Pi. Registration requires writable Paseo configuration. Existing unrelated configuration is preserved. Reinstalling a moved checkout updates a recognized bridge shim command to its current path.
 
 | Variable | Effect |
 | --- | --- |

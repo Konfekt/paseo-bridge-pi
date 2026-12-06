@@ -50,32 +50,6 @@ test('refuses malformed existing settings without clobbering bytes', () => {
   assert.equal(fs.readFileSync(canonical, 'utf8'), '{broken');
 });
 
-test('immutable targets, symlinks (including dangling), and directories have no write effects', () => {
-  const dir = path.join(root, 'targets');
-  fs.mkdirSync(dir);
-  const target = path.join(dir, 'target');
-  put(target, 'original');
-  const link = path.join(dir, 'link');
-  fs.symlinkSync(target, link);
-  const dangling = path.join(dir, 'dangling');
-  fs.symlinkSync(path.join(dir, 'missing'), dangling);
-  fs.chmodSync(target, 0o444);
-  try {
-    for (const file of [target, link, dangling, dir]) {
-      assert.throws(() => settings.writeMutableJson(file, { auto: true }), /Cannot save.*immutable or symlinked/);
-    }
-    assert.equal(fs.readFileSync(target, 'utf8'), 'original');
-    assert.equal(fs.readlinkSync(link), target);
-    assert.equal(fs.existsSync(path.join(dir, 'missing')), false);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['dangling', 'link', 'target']);
-  } finally { fs.chmodSync(target, 0o600); }
-  fs.chmodSync(dir, 0o555);
-  try {
-    assert.throws(() => settings.writeMutableJson(path.join(dir, 'new'), {}), /immutable directory/);
-    assert.equal(fs.existsSync(path.join(dir, 'new')), false);
-  } finally { fs.chmodSync(dir, 0o755); }
-});
-
 test('serialization failure cleans the temporary file and preserves the old file', () => {
   const file = path.join(root, 'failed/settings.json');
   put(file, '{"keep":true}');
