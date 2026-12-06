@@ -53,21 +53,6 @@ function resolveRealPi(env) {
 				continue;
 			}
 			if (!stat.isFile()) continue;
-			// npm-style launcher (.cmd or extensionless sh script): spawn the JS
-			// entry directly with node, since Node refuses to spawn .cmd files
-			// without a shell and shell quoting is unsafe.
-			const npmEntry = path.join(
-				dir,
-				"node_modules",
-				"@earendil-works",
-				"pi-coding-agent",
-				"dist",
-				"cli.js",
-			);
-			if (fs.existsSync(npmEntry) && !candidate.endsWith(".exe")) {
-				return { command: process.execPath, prefix: [npmEntry] };
-			}
-			if (process.platform === "win32" && !candidate.endsWith(".exe")) continue;
 			return { command: candidate, prefix: [] };
 		}
 	}
