@@ -42,7 +42,6 @@ import {
   isOurShimCommand,
   paseoConfigPath,
   removeShimFromPaseoConfig,
-  RPIV_INCOMPATIBILITY_WARNING,
 } from "../scripts/config.js";
 import {
   firstUserPrompt,
@@ -1848,7 +1847,6 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     try {
       switch (parts[0] ?? "status") {
         case "install":
-          notify(RPIV_INCOMPATIBILITY_WARNING, "warning");
           reportResult(installShimIntoPaseoConfig());
           return;
         case "uninstall":

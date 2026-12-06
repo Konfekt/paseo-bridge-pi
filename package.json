@@ -25,7 +25,6 @@
     "README.md"
   ],
   "scripts": {
-    "postinstall": "node scripts/install.js --warn-only",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "test:native": "node --experimental-strip-types --test test/*.integration.ts",
     "typecheck": "tsc --noEmit --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck extension/index.ts"

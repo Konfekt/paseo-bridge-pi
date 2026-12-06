@@ -10,7 +10,7 @@ Requires Pi 1.0.0 or newer and Paseo 0.13.0 or newer; newer releases are expecte
 pi install git:github.com/Konfekt/paseo-bridge-pi
 ```
 
-**Incompatible package:** `@juicesharp/rpiv-ask-user-question` uses a custom terminal widget whose answers cannot be delivered from stock Paseo. Disable its extensions with `pi config` for terminal-attached sessions, then reload Pi while idle. Package installation and `/paseo-bridge install` print this warning; neither changes other packages. See [details and pending-dialog recovery](docs/reference.md#incompatible-question-package).
+**Incompatible package:** `@juicesharp/rpiv-ask-user-question` uses a custom terminal widget whose answers cannot be delivered from stock Paseo. Disable its extensions with `pi config` for terminal-attached sessions, then reload Pi while idle. See [details and pending-dialog recovery](docs/reference.md#incompatible-question-package).
 
 Inside Pi, run:
 
