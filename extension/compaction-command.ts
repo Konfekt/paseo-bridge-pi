@@ -1,4 +1,4 @@
-export interface CompactionCallbacks<T> {
+interface CompactionCallbacks<T> {
   compact(options: {
     customInstructions?: string;
     onComplete: (result: T) => void;

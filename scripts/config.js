@@ -3,7 +3,7 @@ import os from "node:os";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const extensionDir = norm(path.join(repoRoot, "extension"));
 export const shimPath = norm(path.join(repoRoot, "shim", "pi-paseo-shim.js"));
 export const piSettingsPath = path.join(os.homedir(), ".pi", "agent", "settings.json");

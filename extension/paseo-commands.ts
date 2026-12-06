@@ -1,7 +1,7 @@
 // Pure helpers for the Pi built-ins the bridge runs on Paseo's behalf.
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
+type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
 type ModelLike = { provider: string; id: string; name?: string };
 

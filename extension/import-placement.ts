@@ -54,7 +54,7 @@ export function firstUserPrompt(entries: readonly any[]): string | undefined {
   return undefined;
 }
 
-export interface PaseoRequester {
+interface PaseoRequester {
   request(build: (requestId: string) => Record<string, unknown>): Promise<any>;
 }
 
@@ -108,7 +108,7 @@ export async function findImportedPiAgent(conn: PaseoRequester, sessionFile: str
   throw new Error("Paseo agent directory exceeds the bridge's 200-page limit");
 }
 
-export interface SessionImport {
+interface SessionImport {
   agentId: string;
   /** The session's own workspace, or undefined when it joined the folder workspace. */
   workspaceId: string | undefined;

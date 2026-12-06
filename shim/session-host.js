@@ -39,7 +39,7 @@ const SESSION_CHANGING_COMMANDS = new Set(["new_session", "switch_session", "for
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function sessionIdFromFile(sessionFile) {
+function sessionIdFromFile(sessionFile) {
 	const base = path.basename(sessionFile, ".jsonl");
 	const idx = base.lastIndexOf("_");
 	const id = idx >= 0 ? base.slice(idx + 1) : "";

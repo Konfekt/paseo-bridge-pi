@@ -1,11 +1,11 @@
-export type ProviderReconnectLoopOptions = {
+type ProviderReconnectLoopOptions = {
   shouldReconnect(): boolean;
   reload(): Promise<void>;
   onError?(error: unknown): void;
   delaysMs?: readonly number[];
 };
 
-export type ProviderReconnectLoop = {
+type ProviderReconnectLoop = {
   trigger(): void;
   connected(): void;
   stop(): void;

@@ -1,4 +1,4 @@
-export type AbortContext = {
+type AbortContext = {
   abort(): void;
   isIdle(): boolean;
 };
@@ -12,7 +12,7 @@ type AbortWaitOptions = {
   sleep?: (milliseconds: number) => Promise<void>;
 };
 
-export type AbortOutcome = {
+type AbortOutcome = {
   /** Pi was idle when the abort was acknowledged. */
   settled: boolean;
   /** Resolves once Pi is idle; rejects when the bridge lifetime ends first. */
@@ -23,7 +23,7 @@ export type AbortOutcome = {
  * Paseo refuses to stop or replace an agent when the provider does not answer
  * its interrupt within two seconds. Acknowledge well inside that window.
  */
-export const ABORT_ACKNOWLEDGE_MS = 1500;
+const ABORT_ACKNOWLEDGE_MS = 1500;
 const DEFAULT_POLL_MS = 25;
 
 // The idle watch must never keep the process alive on its own.
