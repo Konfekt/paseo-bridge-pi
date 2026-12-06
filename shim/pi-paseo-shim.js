@@ -76,13 +76,7 @@ function resolveRealPi(env) {
 
 /** Paseo's metadata helpers run a plain Pi child, never a shared session. */
 function passthrough(env) {
-	const real = resolveRealPi(env);
-	if (!real)
-		throw new Error("Could not locate the real Pi executable. Set PI_REAL_BIN to its executable or cli.js.");
-	const child = spawn(real.command, [...real.prefix, ...args], {
-		stdio: ["pipe", "pipe", "pipe"],
-		env,
-	});
+	const child = spawnPi(args, env);
 	let stopping = false;
 	let killTimer;
 	const stop = () => {
