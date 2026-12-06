@@ -154,7 +154,7 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | `PASEO_HOME` | Select the local daemon's home, as for Paseo itself. Registration writes `$PASEO_HOME/config.json`. |
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
 | `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge with its local credential. |
-| `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, for ordinary shim-launched RPC sessions. |
+| `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, when the daemon's `PATH` does not include `pi`, for example a service install. |
 | `PI_PASEO_BRIDGE_SHELL_ENV=0` | Start Pi from Paseo with the daemon's environment only, without the login shell's variables (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). |
 
 Saved auto-connect preferences live under Pi's configured agent directory in `paseo-bridge/settings.json`.
@@ -163,7 +163,7 @@ Saved auto-connect preferences live under Pi's configured agent directory in `pa
 
 A Pi that Paseo starts, for a chat opened in the app or a session continued after its terminal closed, runs with the Paseo daemon's environment. A daemon started as a service, at login or by another program lacks what terminals get from the shell's startup files, so MCP servers would miss API keys such as `CONTEXT7_API_KEY`, `${VAR}` values in `mcp.json` would be empty, and `npx` might not be found. The shim therefore runs the login shell (`$SHELL -i -l -c`) once per start, as editors do, and adds the variables it sets that the daemon's environment lacks, appending its missing `PATH` entries. The daemon's values win, so Paseo's provider `env` and per-agent variables still apply. If the shell fails or takes more than 10 seconds, Pi starts with the daemon's environment and the shim reports why on its standard error.
 
-Put keys where a login shell reads them, for example `~/.zshrc`, `~/.bashrc` sourced from `~/.profile`, or `~/.config/fish/config.fish`; variables set only in a terminal emulator's configuration are not seen. Changes reach Pi the next time Paseo starts it. Alternatively set them in the pi provider's `env` in `$PASEO_HOME/config.json`. A terminal Pi keeps its own environment. On Windows the shim uses the daemon's environment.
+Put keys where a login shell reads them, for example `~/.zshrc`, `~/.bashrc` sourced from `~/.profile`, or `~/.config/fish/config.fish`; variables set only in a terminal emulator's configuration are not seen. Changes reach Pi the next time Paseo starts it. Alternatively set them in the pi provider's `env` in `$PASEO_HOME/config.json`. A terminal Pi keeps its own environment. On Windows the shim uses the daemon's environment. The shim finds `pi` on that environment's `PATH`; if a service's `PATH` is too narrow, set `PI_REAL_BIN` to the executable or its `cli.js`, or add it to the unit's `PATH`.
 
 ### Daemon selection and remote hosts
 
