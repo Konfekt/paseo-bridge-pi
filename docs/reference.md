@@ -82,7 +82,7 @@ Notes:
 - Answers appear as assistant messages, and refusals as errors, without a model turn.
 - `/new`, `/resume` and `/clone` need an idle session, because they replace the terminal's session. `/new` needs a first prompt, since Paseo can import a session only after Pi saves its first message.
 - An extension, prompt template or skill with the same name as a built-in wins and runs as before, except `/btw`: extensions such as pi-btw open a terminal overlay that Paseo cannot show, so the bridge answers `/btw` itself.
-- Paseo interrupts a turn it started when you send a slash command, so ask `/btw` between turns or during a turn started in the terminal.
+- `/btw` sent from Paseo during a running turn answers beside that turn and does not stop or cancel it.
 - Every other built-in (`/settings`, `/tree`, `/fork`, `/reload`, `/login`, `/quit` and others) is refused with "`/<name>` is a Pi terminal command and is not available from Paseo", plus the alternative where there is one. The bridge reads the list from the installed Pi, so built-ins that later Pi releases add are refused too.
 - Notifications that extensions show with `ctx.ui.notify` also appear in Paseo while it is attached; set `PI_PASEO_BRIDGE_NOTIFICATIONS=0` to keep them in the terminal only. Status-bar entries and widgets stay in the terminal, as Paseo has no place for them.
 
