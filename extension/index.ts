@@ -35,6 +35,7 @@ import {
   sessionKey,
 } from "../shim/runtime-registry.js";
 import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "../shim/protocol.js";
+import { createDebugLog } from "../shim/debug-log.js";
 import { jsonLine, lineReader } from "../shim/jsonl.js";
 import {
   addShimToPaseoConfig,
@@ -106,22 +107,11 @@ const SESSION_SWITCH_SUBCOMMAND = "session-switch";
 const BRIDGE_USAGE = "Usage: /paseo-bridge install | uninstall | auto [on|off] | connect | disconnect | takeover | status";
 // Pi runs under the provider shim, which turns the extension's frames into Paseo RPC events.
 const UNDER_SHIM = process.env[SHIM_PROTOCOL_ENV] === "1";
-const DEBUG = environmentBoolean("PI_PASEO_BRIDGE_DEBUG", false);
 const FORWARD_NOTIFICATIONS = environmentBoolean("PI_PASEO_BRIDGE_NOTIFICATIONS", true);
 // Paseo fails a prompt that gets no answer within 30 seconds.
 const STOPPED_TURN_WAIT_MS = 20_000;
 const STOPPED_TURN_SETTLE_GRACE_MS = 1000;
-const debugLogFile = path.join(bridgeStateDirectory(), "debug.log");
-
-function debugLog(message: string): void {
-  if (!DEBUG) return;
-  try {
-    fs.mkdirSync(path.dirname(debugLogFile), { recursive: true });
-    fs.appendFileSync(debugLogFile, `${new Date().toISOString()} ${message}\n`);
-  } catch {
-    // never let logging break the TUI
-  }
-}
+const debugLog = createDebugLog();
 
 function bridgeShimPath(): string {
   // extension/index.ts lives in <package root>/extension/

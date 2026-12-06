@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { envFlag } from "../shim/debug-log.js";
 
 export function bridgeSettingsFile(): string {
   return path.join(getAgentDir(), "paseo-bridge", "settings.json");
@@ -21,10 +22,7 @@ export function readBridgeSettings(): Record<string, unknown> {
 }
 
 export function environmentBoolean(name: string, fallback = true): boolean {
-  const value = process.env[name]?.trim().toLowerCase();
-  if (value === "0" || value === "false" || value === "off") return false;
-  if (value === "1" || value === "true" || value === "on") return true;
-  return fallback;
+  return envFlag(process.env, name, fallback);
 }
 
 export function isAutoEnabled(): boolean {
