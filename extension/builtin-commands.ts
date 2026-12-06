@@ -18,7 +18,7 @@ export const BRIDGE_HANDLED_COMMANDS = [
 export type BridgeHandledCommand = (typeof BRIDGE_HANDLED_COMMANDS)[number]["name"];
 
 /** Built-ins that replace the session; Paseo cannot follow that in a chat it started. */
-export const SESSION_SWITCH_COMMANDS: ReadonlySet<string> = new Set(["new", "resume", "clone"]);
+const SESSION_SWITCH_COMMANDS: ReadonlySet<string> = new Set(["new", "resume", "clone"]);
 
 /** The bridge's commands in a Pi that Paseo runs in the background (RPC mode). */
 export const HEADLESS_HANDLED_COMMANDS = BRIDGE_HANDLED_COMMANDS.filter(command => !SESSION_SWITCH_COMMANDS.has(command.name));
@@ -47,7 +47,7 @@ const TERMINAL_HINTS: Record<string, string> = {
   settings: "Change settings in the terminal.",
 };
 
-export type SlashInvocation = { name: string; args: string };
+type SlashInvocation = { name: string; args: string };
 
 /** Parse like Paseo and Pi: `/name args`, where a name containing `/` is a path, not a command. */
 export function parseSlashInvocation(message: string): SlashInvocation | null {
@@ -60,7 +60,7 @@ export function parseSlashInvocation(message: string): SlashInvocation | null {
   return { name, args: space < 0 ? "" : rest.slice(space + 1).trim() };
 }
 
-export type CommandRoute =
+type CommandRoute =
   | { kind: "pass" }
   | { kind: "bridge"; name: BridgeHandledCommand; args: string }
   | { kind: "reject"; message: string };

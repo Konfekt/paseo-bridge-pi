@@ -38,7 +38,7 @@ test("manual connect with auto-connect off retries a failed import and reports t
   const child = spawn(piBin!, ["--offline", "--mode", "rpc", "--session", session, "--no-extensions", "--no-skills", "--no-prompt-templates", "--extension", resolve("extension/index.ts")], {
     cwd: root,
     env: { ...process.env, HOME: root, XDG_RUNTIME_DIR: runtime, PI_CODING_AGENT_DIR: agentDir,
-      PI_PASEO_BRIDGE: "on", PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_NO_IMPORT: "", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "1",
+      PI_PASEO_BRIDGE: "on", PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "1",
       PASEO_CLI: cli, PASEO_HOST: "fixture://offline", FAKE_PASEO_CALLS: calls,
       PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" },
     stdio: ["pipe", "pipe", "pipe"],

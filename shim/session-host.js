@@ -13,9 +13,9 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { createDebugLog } from "./debug-log.js";
 import { jsonLine, lineReader, parseJson } from "./jsonl.js";
 import {
-	bridgeStateDirectory,
 	handoffPathForSession,
 	isHeadlessRecord,
 	matchingRuntimeRecords,
@@ -39,7 +39,7 @@ const SESSION_CHANGING_COMMANDS = new Set(["new_session", "switch_session", "for
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function sessionIdFromFile(sessionFile) {
+function sessionIdFromFile(sessionFile) {
 	const base = path.basename(sessionFile, ".jsonl");
 	const idx = base.lastIndexOf("_");
 	const id = idx >= 0 ? base.slice(idx + 1) : "";
@@ -131,15 +131,8 @@ export function createSessionHost(options) {
 	const pending = new Map();
 	let turnActive = false;
 
-	const debug = env.PI_PASEO_BRIDGE_DEBUG === "1" || env.PI_PASEO_BRIDGE_DEBUG === "true";
-	const debugFile = path.join(bridgeStateDirectory(), "shim-debug.log");
-	const trace = (direction, line) => {
-		if (!debug) return;
-		try {
-			fs.mkdirSync(path.dirname(debugFile), { recursive: true });
-			fs.appendFileSync(debugFile, `${new Date().toISOString()} ${process.pid} ${direction} ${String(line).slice(0, 400)}\n`);
-		} catch {}
-	};
+	const debugLog = createDebugLog(env);
+	const trace = (direction, line) => debugLog(`${direction} ${String(line).slice(0, 400)}`);
 	const writeLine = (line) => {
 		trace("->paseo", line);
 		output.write(line.endsWith("\n") ? line : `${line}\n`);

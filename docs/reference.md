@@ -26,7 +26,7 @@ Exactly one Pi writes a session at a time. The shim publishes the background Pi 
 | Paseo starts a session without a live terminal owner | Run Pi in RPC mode in the background through the shim; the bridge's commands work there (see [Pi commands from Paseo](#pi-commands-from-paseo)). |
 | Resume in a terminal a session that a background Pi runs | Take it over: the background Pi finishes its current turn, stops, and the terminal attaches to the same Paseo chat. Typing in the terminal waits until then; `/paseo-bridge takeover` stops the background turn instead of waiting. |
 
-Paseo refuses to stop or replace an agent whose provider does not answer Stop within two seconds, and shows "active run cancellation was not acknowledged". Pi stops a turn only after its running tool exits, which can take longer, for example when a shell command keeps running after Stop. The bridge therefore answers Paseo after at most 1.5 seconds and, if Pi is still stopping, shows "Pi is still stopping the previous turn" in Paseo. The stopped turn's remaining events stay out of Paseo, and the next message from Paseo starts once Pi is idle. If Pi is still busy after 20 seconds, that message fails with an explanation; press Escape in the Pi terminal or wait for the tool, then send it again.
+Paseo refuses to stop or replace an agent whose provider does not answer Stop within two seconds, and shows "active run cancellation was not acknowledged". Pi stops a turn only after its running tool exits, which can take longer, for example when a shell command keeps running after Stop. The bridge therefore answers Paseo after at most 1.5 seconds and, if Pi is still stopping, shows "Pi is still stopping the previous turn" in Paseo. The stopped turn's remaining events stay out of Paseo, and the next message from Paseo starts once Pi is idle. If Pi is still busy after 20 seconds, that message fails with an explanation; press Escape in the Pi terminal or wait for the tool, then send it again. The stopped turn's events stay out of Paseo until Pi reports it settled, or one second after Pi is idle if that event is missing, because Paseo has already ended the turn and its late end event would end the next one. `clear_queue` is not supported: Pi's unsupported-command error lets Paseo continue to its abort path, which does not prove queued messages were cleared.
 
 The shim refuses to start another Pi writer when a matching recorded owner, terminal or background, may still be alive, even if its endpoint is unavailable. This does not prevent independently launched Pi processes from opening the same file: a terminal Pi without this bridge, or with `PI_PASEO_BRIDGE=off`, does not take a background session over and must not be run on a session a Paseo chat is using.
 
@@ -82,7 +82,7 @@ Notes:
 - Answers appear as assistant messages, and refusals as errors, without a model turn.
 - `/new`, `/resume` and `/clone` need an idle session, because they replace the terminal's session. `/new` needs a first prompt, since Paseo can import a session only after Pi saves its first message.
 - An extension, prompt template or skill with the same name as a built-in wins and runs as before, except `/btw`: extensions such as pi-btw open a terminal overlay that Paseo cannot show, so the bridge answers `/btw` itself.
-- Paseo interrupts a turn it started when you send a slash command, so ask `/btw` between turns or during a turn started in the terminal.
+- `/btw` sent from Paseo during a running turn answers beside that turn and does not stop or cancel it.
 - Every other built-in (`/settings`, `/tree`, `/fork`, `/reload`, `/login`, `/quit` and others) is refused with "`/<name>` is a Pi terminal command and is not available from Paseo", plus the alternative where there is one. The bridge reads the list from the installed Pi, so built-ins that later Pi releases add are refused too.
 - Notifications that extensions show with `ctx.ui.notify` also appear in Paseo while it is attached; set `PI_PASEO_BRIDGE_NOTIFICATIONS=0` to keep them in the terminal only. Status-bar entries and widgets stay in the terminal, as Paseo has no place for them.
 
@@ -124,7 +124,7 @@ This removes the package's `ask_user_question` tool on the next reload or start;
 
 Disabling a package does not unload an already-open widget. Complete or cancel that dialog in the terminal, wait for Pi to become idle, then run `/reload` locally or `/remote-reload` from Paseo. An app submission made before disabling does not retroactively reach the widget.
 
-Package installation prints a compatibility warning through its npm postinstall hook; `/paseo-bridge install` and `npm run dev-install` also warn. These notices do not alter other packages. If package-manager lifecycle scripts are disabled, the in-Pi setup warning remains available.
+Neither installing the package nor `/paseo-bridge install` changes other packages or prints a warning about this one, so check `pi config` for it.
 
 ## Remote command limits
 
@@ -132,39 +132,39 @@ Bridge-owned commands have explicit remote routes. Other extension commands, ski
 
 On stock Pi, submission confirms acceptance only. It does not prove that a command completed, input hooks consumed the message, or model work started. Observe results separately. Awaited replies remain bound to their controller/runtime epoch; resource reload cannot deliver an old reply into a replacement binding. No fork-only command-outcome API or optional pre-send service is used.
 
+Paseo marks its internal metadata helpers, such as title generation, with `--no-session`. The shim runs those as a plain Pi child with the original arguments, before it looks for a terminal or background owner, so a helper never attaches to an existing session. Closing the helper's input or a termination signal stops only that child, with a bounded forced stop. The bridge does not change Paseo's Commit button, staging or model-selection policy.
+
 Retained history comes from Pi. Timeline rewind from Paseo is not supported for attached terminal sessions. Paseo's MCP injection applies to its ordinary RPC sessions, not an already-running terminal session. The bridge does not convert native text-history forks into interactive terminals.
 
 Each imported session gets its own Paseo workspace in the session's directory, because Paseo's sidebar lists workspaces rather than agents and sessions sharing the folder's workspace look like one entry. The workspace ID derives from the session file, so retries and later terminal starts reuse it. Its title is the Pi session name, else the first prompt, and renaming the Pi session renames the workspace. A new session is imported once Pi has saved its first message, since Pi creates the session file only then and Paseo reads it on import. A host that cannot create the workspace, a session whose workspace was archived, and a daemon reachable only through the CLI (see [Daemon selection and remote hosts](#daemon-selection-and-remote-hosts)) import into the folder workspace instead. Sessions imported before this behavior keep their existing workspace.
 
 ## Configuration
 
-Local TCP and socket connections import, inspect and reattach through Paseo's WebSocket API without requiring its CLI on the terminal's `PATH`. For relay or SSH targets, put `paseo` on `PATH` or set `PASEO_CLI` to its executable path. Failed imports retry with backoff capped at one minute, including when the daemon starts after Pi. Registration requires writable Paseo configuration. Existing unrelated configuration is preserved; symlinked or immutable configuration is not rewritten. Reinstalling a moved checkout updates a recognized bridge shim command to its current path.
+Local TCP and socket connections import, inspect and reattach through Paseo's WebSocket API without requiring its CLI on the terminal's `PATH`. For relay or SSH targets, put `paseo` on `PATH` or set `PASEO_CLI` to its executable path. Failed imports retry with backoff capped at one minute, including when the daemon starts after Pi. Registration requires writable Paseo configuration. Existing unrelated configuration is preserved. Reinstalling a moved checkout updates a recognized bridge shim command to its current path.
 
 | Variable | Effect |
 | --- | --- |
 | `PI_PASEO_BRIDGE=off` | Disable the extension. |
 | `PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT=0` | Disable auto-connect unless overridden by saved preferences. |
-| `PI_PASEO_BRIDGE_NO_IMPORT=1` | Expose the controller endpoint without automatically importing the session. |
 | `PI_PASEO_BRIDGE_IMPORT_SESSIONS=0` | Disable automatic import. |
-| `PI_PASEO_BRIDGE_DEBUG=1` | Write bridge debug logs, and the shim's RPC traffic to `~/.pi/paseo-bridge/shim-debug.log`. |
-| `PI_PASEO_BRIDGE_HEADLESS_RESUME=0` | When the terminal Pi closes, end the Paseo chat with the resume command instead of continuing it in a background Pi. |
-| `PI_PASEO_BRIDGE_TAKEOVER_WAIT_MS` | How long the shim waits for a terminal to attach after a takeover before resuming the background Pi; default 30000. |
+| `PI_PASEO_BRIDGE_DEBUG=1` | Write bridge debug logs, and the shim's RPC traffic, to `~/.pi/paseo-bridge/debug.log`. |
 | `PI_PASEO_BRIDGE_NOTIFICATIONS=0` | Keep extension notifications in the terminal instead of also showing them in Paseo. |
-| `PI_PASEO_BRIDGE_FORCE=1` | Permit activation outside terminal UI mode for tests. |
 | `PASEO_CLI` | Select the Paseo CLI executable. |
 | `PASEO_HOME` | Select the local daemon's home, as for Paseo itself. Registration writes `$PASEO_HOME/config.json`. |
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
 | `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge with its local credential. |
-| `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, for ordinary shim-launched RPC sessions. |
-| `PI_PASEO_BRIDGE_SHELL_ENV=0` | Start Pi from Paseo with the daemon's environment only, without the login shell's variables (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). |
+| `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, when the daemon's `PATH` does not include `pi`, for example a service install. |
+| `PI_PASEO_BRIDGE_SHELL_ENV=1` | Fallback: start Pi from Paseo with the login shell's variables added to the daemon's environment (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). Off by default. |
 
 Saved auto-connect preferences live under Pi's configured agent directory in `paseo-bridge/settings.json`.
 
 ### Environment of Pi started from Paseo
 
-A Pi that Paseo starts, for a chat opened in the app or a session continued after its terminal closed, runs with the Paseo daemon's environment. A daemon started as a service, at login or by another program lacks what terminals get from the shell's startup files, so MCP servers would miss API keys such as `CONTEXT7_API_KEY`, `${VAR}` values in `mcp.json` would be empty, and `npx` might not be found. The shim therefore runs the login shell (`$SHELL -i -l -c`) once per start, as editors do, and adds the variables it sets that the daemon's environment lacks, appending its missing `PATH` entries. The daemon's values win, so Paseo's provider `env` and per-agent variables still apply. If the shell fails or takes more than 10 seconds, Pi starts with the daemon's environment and the shim reports why on its standard error.
+A Pi that Paseo starts, for a chat opened in the app or a session continued after its terminal closed, runs with the Paseo daemon's environment. A daemon started as a service, at login or by another program lacks what terminals get from the shell's startup files, so MCP servers would miss API keys such as `CONTEXT7_API_KEY`, `${VAR}` values in `mcp.json` would be empty, and `npx` might not be found. A terminal Pi keeps its own environment.
 
-Put keys where a login shell reads them, for example `~/.zshrc`, `~/.bashrc` sourced from `~/.profile`, or `~/.config/fish/config.fish`; variables set only in a terminal emulator's configuration are not seen. Changes reach Pi the next time Paseo starts it. Alternatively set them in the pi provider's `env` in `$PASEO_HOME/config.json`. A terminal Pi keeps its own environment. On Windows the shim uses the daemon's environment.
+The proper fix is to give the daemon that environment: `environment.d/*.conf` or `Environment=`/`EnvironmentFile=` in the service unit for a systemd user service, or the pi provider's `env` in `$PASEO_HOME/config.json`. The shim also looks for `pi` on the daemon's `PATH`; if a service's `PATH` is too narrow, set `PI_REAL_BIN` to the executable or its `cli.js`, or add it to the unit's `PATH`.
+
+As a fallback, set `PI_PASEO_BRIDGE_SHELL_ENV=1` in the daemon's environment. The shim then runs the login shell (`$SHELL -i -l -c`) once per start, which executes its startup files, and adds the variables it sets that the daemon's environment lacks, appending its missing `PATH` entries. The daemon's values win, so Paseo's provider `env` and per-agent variables still apply. If the shell fails or takes more than 10 seconds, Pi starts with the daemon's environment and the shim reports why on its standard error. Put keys where a login shell reads them, for example `~/.zshrc`, `~/.bashrc` sourced from `~/.profile`, or `~/.config/fish/config.fish`. The fallback does nothing on Windows.
 
 ### Daemon selection and remote hosts
 
@@ -184,11 +184,6 @@ The bridge does not enforce a Pi or Paseo runtime version. It uses public interf
 | --- | --- | --- |
 | Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.8.0 |
 | Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.19.1 |
-
-How the latest releases compare with the minimums:
-
-- **Pi 1.8.0:** the [release changelog](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/CHANGELOG.md) leaves the extension events, `ctx.ui` dialog methods, `pi.sendUserMessage`, the RPC commands and events, the session file format, the built-in slash commands and the `streamSimple`/`completeSimple` exports used here unchanged. Its `--agent-dir` flag sets `PI_CODING_AGENT_DIR` at startup, so the bridge's settings follow it through `getAgentDir()`. Pi reports an open dialog as blocked program status (OSC 7501): a confirm as a permission request, a select or input as a question. The bridge shows a mirrored confirm with Pi's selector, so it passes `blockedKind: "permission"` unless the caller chose a kind; older Pi ignores the option. TUI rendering uses readonly buffers; the bridge does not render custom components. Native RPC session replacements emit one `session_start` event, and SDK reload emits the startup event. Pi creates a new session file only after its first user or assistant message; the bridge waits for that file instead of creating one itself. `SessionManager.open(path)` without a session directory now puts `/new`, `/fork` and `/clone` sessions in the cwd's default directory; the bridge lists sessions through the open session's own `getSessionDir()`, so it follows either location.
-- **Paseo 0.19.1:** the Pi provider sends the same RPC commands and accepts the same capture markers, WebSocket requests, CLI commands (`import`, `inspect`, `agent reload`), and `agents.providers.pi.command` configuration. It reads `isStreaming`, `isCompacting`, and `pendingMessageCount` from `get_state` before stopping an idle runtime, which the bridge reports, and it extracts images from forwarded tool results itself. It reads history from the `sessionFile` that `get_state` reports rather than calling `get_messages`, and uses only `treeEntries` from entry captures; the bridge still answers `get_messages` and sends `contextEntries` for earlier releases. Because import reads the session file, which Pi creates only once the conversation starts, the bridge imports a new session after Pi saves its first message. Paseo keeps chat history itself, so reading the timeline of an agent the daemon has not loaded no longer starts Pi. Releases before 0.19 open a short-lived history-only session instead; when it closes, the bridge has Paseo reload the agent so the terminal session stays attached. A prompt response may carry `handledByExtension` instead of `agentInvoked`; the bridge sends `agentInvoked`, which Paseo still reads first. The provider also shows `command_output` frames, completes prompts that start no model turn, and lists the commands `get_commands` returns, which the bridge uses for the commands above.
 
 ### Checking a new release
 
@@ -218,10 +213,10 @@ BRIDGE_NATIVE_PI="$(command -v pi)" TEST_PI_BIN="$(command -v pi)" \
   npm run test:native
 ```
 
-`test/session-host.test.ts` checks the shim against a scripted Pi: command frames, deferred `/btw`, per-session `/autocompact`, takeover once idle, continuation after the terminal closes, and refusal while a disconnected terminal still owns the session. `test/headless-commands.test.ts` runs the pinned Pi in RPC mode through the shim. `test/login-shell-env.test.ts` checks that a Pi the shim starts gets the login shell's variables and `PATH` entries while keeping the daemon's values. The stock-daemon test "a chat started in Paseo moves to a terminal Pi and back" creates a chat in Paseo, runs the bridge's commands in it, takes it over with a terminal Pi, reaches that Pi from the same chat, closes the terminal, and continues in Paseo.
+`test/session-host.test.ts` checks the shim against a scripted Pi: command frames, deferred `/btw`, per-session `/autocompact`, takeover once idle, continuation after the terminal closes, and refusal while a disconnected terminal still owns the session. `test/headless-commands.test.ts` runs the pinned Pi in RPC mode through the shim. `test/login-shell-env.test.ts` checks that the opt-in fallback gives a Pi the shim starts the login shell's variables and `PATH` entries while keeping the daemon's values, and that nothing changes without it. The stock-daemon test "a chat started in Paseo moves to a terminal Pi and back" creates a chat in Paseo, runs the bridge's commands in it, takes it over with a terminal Pi, reaches that Pi from the same chat, closes the terminal, and continues in Paseo.
 
 The stock-daemon test runs a published Paseo server of version 0.13.0 or newer in-process, with the CLI of the same version. It uses the real Pi SDK extension runner with a controlled terminal renderer, ordinary `ctx.ui` calls, and the production shim. It checks import, a separate workspace for each session in one folder, deferred import of a new session until Pi saves it, reattachment after a history-only read of an unloaded agent, app and terminal choices, cancellation, Stop and replacement of a turn whose tool ignores cancellation, timeout, reload, pending-question cleanup, and callback delivery after the actual controller response. It uses the development Pi SDK by default; set `BRIDGE_PI_SDK` to another installed package's absolute `dist/index.js` to check that SDK. Tests requiring an executable or provider path are skipped when that environment variable is absent.
 
-With Pi 1.8.0, `npm test` and `npm run typecheck` pass, and `npm run test:native` passes against Paseo 0.19.1 (CLI 0.19.0). Against Paseo 0.17.1 one test fails: "reading an unloaded agent's history leaves the terminal session attached", unrelated to the command handling. `test/session-switch.integration.ts` runs a standalone `pi --mode rpc` for `/new`, `/resume` and `/clone`, because a session seeded with a very large history exceeds Paseo's 16 MiB capture frame when the switch test attaches to it.
+`test/session-switch.integration.ts` runs a standalone `pi --mode rpc` for `/new`, `/resume` and `/clone`, because a session seeded with a very large history exceeds Paseo's 16 MiB capture frame when the switch test attaches to it.
 
-Desktop and Android use stock Paseo interfaces; backend callback delivery and native provider tests do not prove Android layout, gestures, or visual acceptance. No Android visual acceptance is claimed.
+The tests do not cover Android layout, gestures, or visual behavior.

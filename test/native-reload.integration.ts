@@ -17,7 +17,7 @@ test("Paseo-native RPC sessions can dispatch reload as an extension command", { 
       XDG_CONFIG_HOME: join(root, 'config'), XDG_CACHE_HOME: join(root, 'cache'),
       PI_CODING_AGENT_DIR: join(root, "agent"), PI_PASEO_BRIDGE: "on",
       PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
-      PI_PASEO_BRIDGE_FORCE: "0", PI_PASEO_BRIDGE_NO_IMPORT: "1", PI_TELEMETRY: "0" },
+      PI_PASEO_BRIDGE_FORCE: "0", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0", PI_TELEMETRY: "0" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const closed = once(child, "close");

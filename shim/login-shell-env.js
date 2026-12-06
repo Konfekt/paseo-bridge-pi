@@ -1,7 +1,7 @@
-// A Paseo daemon started as a service, at login or by another program lacks what
-// a terminal gets from the shell's startup files, such as API keys that MCP
-// servers read and PATH entries for npx. Read the login shell's environment
-// once, as editors do, and add what Paseo's environment lacks.
+// Opt-in fallback for a Paseo daemon started without the user's environment.
+// Give the daemon that environment instead (environment.d, EnvironmentFile= or
+// the provider env). With PI_PASEO_BRIDGE_SHELL_ENV=1, read the login shell's
+// environment once, as editors do, and add what Paseo's environment lacks.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -47,11 +47,11 @@ function readShellEnv(shell, env) {
  * Paseo's environment plus the variables the user's login shell sets that it
  * lacks, with the shell's missing PATH entries appended. Paseo's values win,
  * so provider and agent environment settings still apply. Returns `env`
- * unchanged on Windows, when `PI_PASEO_BRIDGE_SHELL_ENV=0`, or when the shell
+ * unchanged unless `PI_PASEO_BRIDGE_SHELL_ENV=1`, on Windows, or when the shell
  * fails, after reporting why through `warn`.
  */
 export async function withLoginShellEnv(env = process.env, warn = () => {}) {
-	if (process.platform === "win32" || env.PI_PASEO_BRIDGE_SHELL_ENV === "0") return env;
+	if (process.platform === "win32" || env.PI_PASEO_BRIDGE_SHELL_ENV !== "1") return env;
 	const shell = loginShell(env);
 	if (!shell) return env;
 	let shellEnv;

@@ -35,13 +35,13 @@ import {
   sessionKey,
 } from "../shim/runtime-registry.js";
 import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "../shim/protocol.js";
+import { createDebugLog } from "../shim/debug-log.js";
 import { jsonLine, lineReader } from "../shim/jsonl.js";
 import {
   addShimToPaseoConfig,
   isOurShimCommand,
   paseoConfigPath,
   removeShimFromPaseoConfig,
-  RPIV_INCOMPATIBILITY_WARNING,
 } from "../scripts/config.js";
 import {
   firstUserPrompt,
@@ -106,22 +106,11 @@ const SESSION_SWITCH_SUBCOMMAND = "session-switch";
 const BRIDGE_USAGE = "Usage: /paseo-bridge install | uninstall | auto [on|off] | connect | disconnect | takeover | status";
 // Pi runs under the provider shim, which turns the extension's frames into Paseo RPC events.
 const UNDER_SHIM = process.env[SHIM_PROTOCOL_ENV] === "1";
-const DEBUG = environmentBoolean("PI_PASEO_BRIDGE_DEBUG", false);
 const FORWARD_NOTIFICATIONS = environmentBoolean("PI_PASEO_BRIDGE_NOTIFICATIONS", true);
 // Paseo fails a prompt that gets no answer within 30 seconds.
 const STOPPED_TURN_WAIT_MS = 20_000;
 const STOPPED_TURN_SETTLE_GRACE_MS = 1000;
-const debugLogFile = path.join(bridgeStateDirectory(), "debug.log");
-
-function debugLog(message: string): void {
-  if (!DEBUG) return;
-  try {
-    fs.mkdirSync(path.dirname(debugLogFile), { recursive: true });
-    fs.appendFileSync(debugLogFile, `${new Date().toISOString()} ${message}\n`);
-  } catch {
-    // never let logging break the TUI
-  }
-}
+const debugLog = createDebugLog();
 
 function bridgeShimPath(): string {
   // extension/index.ts lives in <package root>/extension/
@@ -194,20 +183,13 @@ function resolvePaseoCli(): string | null {
   const override = process.env.PASEO_CLI;
   if (override && fs.existsSync(override)) return override;
   const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  const names = process.platform === "win32" ? ["paseo.cmd", "paseo.bat", "paseo.exe", "paseo"] : ["paseo"];
   for (const dir of pathDirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate;
-      } catch {
-        // keep scanning
-      }
+    const candidate = path.join(dir, "paseo");
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // keep scanning
     }
-  }
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-    const desktop = path.join(process.env.LOCALAPPDATA, "Programs", "Paseo", "resources", "bin", "paseo.cmd");
-    if (fs.existsSync(desktop)) return desktop;
   }
   return null;
 }
@@ -217,22 +199,9 @@ function paseoHostArgs(): string[] {
 }
 
 function runPaseoCli(cli: string, args: string[], onDone: (code: number | null, output: string) => void): void {
-  let child;
   const password = readPaseoPassword();
   const env = password ? { ...process.env, PASEO_PASSWORD: password } : process.env;
-  if (process.platform === "win32" && !cli.endsWith(".exe")) {
-    // Node refuses to spawn .cmd files without a shell; go through cmd.exe
-    // with /s so the outer quotes survive.
-    const quoted = [cli, ...args].map((a) => `"${a.replaceAll('"', '""')}"`).join(" ");
-    child = spawn("cmd.exe", ["/d", "/s", "/c", `"${quoted}"`], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-      env,
-    });
-  } else {
-    child = spawn(cli, args, { stdio: ["ignore", "pipe", "pipe"], env });
-  }
+  const child = spawn(cli, args, { stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   child.stdout?.on("data", (chunk) => (output += chunk.toString()));
   child.stderr?.on("data", (chunk) => (output += chunk.toString()));
@@ -1015,7 +984,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
   // session Paseo runs asks the shim to stop its Pi once idle, then loads what
   // that Pi wrote and attaches to the same Paseo chat.
 
-  function startTakeover(ctx: ExtensionContext, file: string, owner: { bridgeSocket: string }, force: boolean): void {
+  function startTakeover(file: string, owner: { bridgeSocket: string }, force: boolean): void {
     takeoverBlockedFile = file;
     if (takeover?.file === file && !takeover.socket.destroyed) {
       if (force) takeover.socket.write(jsonLine({ type: "force" }));
@@ -1602,7 +1571,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     const background = liveHeadlessOwner(file);
     if (background) {
       if (file !== currentSessionFile) stopServer();
-      startTakeover(ctx, file, background, false);
+      startTakeover(file, background, false);
       return "This session is open in Paseo; this terminal takes it over once Pi there is idle...";
     }
     if (file !== currentSessionFile) {
@@ -1878,7 +1847,6 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     try {
       switch (parts[0] ?? "status") {
         case "install":
-          notify(RPIV_INCOMPATIBILITY_WARNING, "warning");
           reportResult(installShimIntoPaseoConfig());
           return;
         case "uninstall":
@@ -1912,7 +1880,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
             notify("Paseo does not run this session in the background; nothing to take over.", "info");
             return;
           }
-          startTakeover(ctx, file, background, true);
+          startTakeover(file, background, true);
           notify("Stopping Paseo's work in this session and taking it over...", "info");
           return;
         }

@@ -50,7 +50,7 @@ function readLocalCredential(home: string): string | undefined {
   }
 }
 
-export interface PaseoWsTarget {
+interface PaseoWsTarget {
   url: string;
   /** Unix socket or Windows named pipe. No TCP connection is made for this target. */
   socketPath?: string;
