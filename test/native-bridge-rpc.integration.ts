@@ -165,7 +165,7 @@ test("actual Pi executable and production bridge RPC", { skip: !executable, time
       OFFLINE_LIFECYCLE_FILE: path.join(temporary, "lifecycle"),
       OFFLINE_INPUT_RECEIPT: path.join(temporary, "input-receipt.json"),
       PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
-      PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_NO_IMPORT: "1",
+      PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0",
       PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0", PASEO_HOST: "fixture://offline" },
   });
   let stderr = "", startupError: Error | undefined;

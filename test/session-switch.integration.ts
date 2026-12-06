@@ -71,7 +71,7 @@ test("Paseo's /clone, /new and /resume switch the terminal's Pi session", { skip
     cwd, detached: true, stdio: ["pipe", "pipe", "pipe"],
     env: { PATH: [path.dirname(executable!), path.dirname(process.execPath)].join(path.delimiter), HOME: home, TMPDIR: temporary,
       XDG_RUNTIME_DIR: runtime, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
-      PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_NO_IMPORT: "1", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0", PASEO_HOST: "fixture://offline" },
+      PI_PASEO_BRIDGE_FORCE: "1", PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0", PASEO_HOST: "fixture://offline" },
   });
   let stderr = "";
   child.stderr.on("data", data => { stderr = (stderr + data).slice(-8000); });

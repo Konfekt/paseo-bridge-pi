@@ -33,8 +33,7 @@ export function isAutoEnabled(): boolean {
 }
 
 export function isImportEnabled(): boolean {
-  // Preserve the old presence/truthiness semantics, including NO_IMPORT=0.
-  return !process.env.PI_PASEO_BRIDGE_NO_IMPORT && environmentBoolean("PI_PASEO_BRIDGE_IMPORT_SESSIONS");
+  return environmentBoolean("PI_PASEO_BRIDGE_IMPORT_SESSIONS");
 }
 
 function assertMutableTarget(file: string): void {

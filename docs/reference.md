@@ -144,7 +144,6 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | --- | --- |
 | `PI_PASEO_BRIDGE=off` | Disable the extension. |
 | `PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT=0` | Disable auto-connect unless overridden by saved preferences. |
-| `PI_PASEO_BRIDGE_NO_IMPORT=1` | Expose the controller endpoint without automatically importing the session. |
 | `PI_PASEO_BRIDGE_IMPORT_SESSIONS=0` | Disable automatic import. |
 | `PI_PASEO_BRIDGE_DEBUG=1` | Write bridge debug logs, and the shim's RPC traffic to `~/.pi/paseo-bridge/shim-debug.log`. |
 | `PI_PASEO_BRIDGE_HEADLESS_RESUME=0` | When the terminal Pi closes, end the Paseo chat with the resume command instead of continuing it in a background Pi. |

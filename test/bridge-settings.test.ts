@@ -86,7 +86,7 @@ test('serialization failure cleans the temporary file and preserves the old file
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['settings.json']);
 });
 
-test('environment parsing and persisted precedence preserve legacy opt-out presence semantics', () => {
+test('environment parsing and persisted auto-connect precedence', () => {
   for (const value of ['0', ' FALSE ', 'off']) {
     process.env.PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT = value;
     assert.equal(settings.environmentBoolean('PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT'), false);
@@ -102,15 +102,10 @@ test('environment parsing and persisted precedence preserve legacy opt-out prese
   put(canonical, '{"auto":true}');
   process.env.PI_PASEO_BRIDGE_DEFAULT_AUTO_CONNECT = '0';
   assert.equal(settings.isAutoEnabled(), true);
-  for (const [no, positive, enabled] of [
-    ['PI_PASEO_BRIDGE_NO_IMPORT', 'PI_PASEO_BRIDGE_IMPORT_SESSIONS', settings.isImportEnabled],
-  ] as const) {
-    delete process.env[no];
-    process.env[positive] = 'off';
-    assert.equal(enabled(), false);
-    process.env[positive] = 'on';
-    assert.equal(enabled(), true);
-    process.env[no] = '0';
-    assert.equal(enabled(), false);
-  }
+  process.env.PI_PASEO_BRIDGE_IMPORT_SESSIONS = 'off';
+  assert.equal(settings.isImportEnabled(), false);
+  process.env.PI_PASEO_BRIDGE_IMPORT_SESSIONS = 'on';
+  assert.equal(settings.isImportEnabled(), true);
+  process.env.PI_PASEO_BRIDGE_IMPORT_SESSIONS = '0';
+  assert.equal(settings.isImportEnabled(), false);
 });
