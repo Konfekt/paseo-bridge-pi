@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -7,8 +6,6 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 export function bridgeSettingsFile(): string {
   return path.join(getAgentDir(), "paseo-bridge", "settings.json");
 }
-
-const legacySettingsFile = path.join(os.homedir(), ".pi", "paseo-bridge", "settings.json");
 
 function readSettings(file: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -18,15 +15,6 @@ function readSettings(file: string): Record<string, unknown> {
 export function readBridgeSettings(): Record<string, unknown> {
   try {
     return readSettings(bridgeSettingsFile());
-  } catch (error) {
-    // Only absence permits the legacy preference fallback. A canonical file
-    // (even invalid/unreadable) supersedes legacy settings, never merges them.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return {};
-  }
-  try {
-    // Legacy is read-only compatibility, not a migration of unrelated state.
-    const { auto } = readSettings(legacySettingsFile);
-    return typeof auto === "boolean" ? { auto } : {};
   } catch {
     return {};
   }
@@ -109,6 +97,5 @@ export function writeBridgeSettings(patch: Record<string, unknown>): void {
       throw new Error(`Cannot read ${file}; refusing to overwrite existing settings: ${String(error)}`);
     }
   }
-  // Never copy legacy files or credentials/state into the canonical directory.
   writeMutableJson(file, { ...current, ...patch });
 }

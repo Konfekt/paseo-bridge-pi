@@ -5,14 +5,12 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-// Set HOME before importing: legacySettingsFile is intentionally captured once.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-settings-'));
 const originalEnv = { ...process.env };
 process.env.HOME = path.join(root, 'home');
 process.env.PI_CODING_AGENT_DIR = path.join(root, 'agent');
 const settings = await import('../extension/bridge-settings.ts');
 const canonical = settings.bridgeSettingsFile();
-const legacy = path.join(process.env.HOME, '.pi/paseo-bridge/settings.json');
 function put(file: string, value: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, value);
@@ -22,23 +20,18 @@ test.after(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('canonical settings supersede legacy; only absence falls back to the boolean preference', () => {
-  put(legacy, JSON.stringify({ auto: false, token: 'never migrate', unrelated: 42 }));
-  assert.deepEqual(settings.readBridgeSettings(), { auto: false });
+test('reads canonical settings; absence or invalid content yields an empty object', () => {
+  assert.deepEqual(settings.readBridgeSettings(), {});
   for (const content of ['{', 'null', '[]', '42', '{}']) {
     put(canonical, content);
     assert.deepEqual(settings.readBridgeSettings(), {}, content);
   }
   fs.unlinkSync(canonical);
-  fs.mkdirSync(canonical); // unreadable as JSON is not absence either
+  fs.mkdirSync(canonical); // a directory is not a settings file either
   assert.deepEqual(settings.readBridgeSettings(), {});
   fs.rmdirSync(canonical);
-  put(legacy, '{"auto":"false","token":"secret"}');
-  assert.deepEqual(settings.readBridgeSettings(), {});
-  put(legacy, '{"auto":false,"token":"secret"}');
-  settings.writeBridgeSettings({ auto: true });
-  assert.deepEqual(JSON.parse(fs.readFileSync(canonical, 'utf8')), { auto: true });
-  assert.equal(JSON.parse(fs.readFileSync(legacy, 'utf8')).token, 'secret');
+  put(canonical, JSON.stringify({ auto: false, other: 1 }));
+  assert.deepEqual(settings.readBridgeSettings(), { auto: false, other: 1 });
 });
 
 test('writes preserve unrelated canonical keys, replace atomically, and create private files', () => {
