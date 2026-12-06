@@ -61,7 +61,7 @@ npm run test:native
 npm pack --dry-run
 ```
 
-Native integration tests require an installed Pi executable and, for the stock-daemon test, a Paseo installation; see [verification](docs/reference.md#verification). A checkout can be registered with `npm run dev-install` and removed with `npm run dev-uninstall`.
+Native integration tests require an installed Pi executable and, for the stock-daemon test, a Paseo installation; see [verification](docs/reference.md#verification).
 
 ## Uninstall
 

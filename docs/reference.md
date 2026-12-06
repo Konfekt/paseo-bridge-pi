@@ -124,7 +124,7 @@ This removes the package's `ask_user_question` tool on the next reload or start;
 
 Disabling a package does not unload an already-open widget. Complete or cancel that dialog in the terminal, wait for Pi to become idle, then run `/reload` locally or `/remote-reload` from Paseo. An app submission made before disabling does not retroactively reach the widget.
 
-Package installation prints a compatibility warning through its npm postinstall hook; `/paseo-bridge install` and `npm run dev-install` also warn. These notices do not alter other packages. If package-manager lifecycle scripts are disabled, the in-Pi setup warning remains available.
+Package installation prints a compatibility warning through its npm postinstall hook; `/paseo-bridge install` also warns. These notices do not alter other packages. If package-manager lifecycle scripts are disabled, the in-Pi setup warning remains available.
 
 ## Remote command limits
 
