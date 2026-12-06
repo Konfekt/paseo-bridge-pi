@@ -1015,7 +1015,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
   // session Paseo runs asks the shim to stop its Pi once idle, then loads what
   // that Pi wrote and attaches to the same Paseo chat.
 
-  function startTakeover(ctx: ExtensionContext, file: string, owner: { bridgeSocket: string }, force: boolean): void {
+  function startTakeover(file: string, owner: { bridgeSocket: string }, force: boolean): void {
     takeoverBlockedFile = file;
     if (takeover?.file === file && !takeover.socket.destroyed) {
       if (force) takeover.socket.write(jsonLine({ type: "force" }));
@@ -1602,7 +1602,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     const background = liveHeadlessOwner(file);
     if (background) {
       if (file !== currentSessionFile) stopServer();
-      startTakeover(ctx, file, background, false);
+      startTakeover(file, background, false);
       return "This session is open in Paseo; this terminal takes it over once Pi there is idle...";
     }
     if (file !== currentSessionFile) {
@@ -1912,7 +1912,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
             notify("Paseo does not run this session in the background; nothing to take over.", "info");
             return;
           }
-          startTakeover(ctx, file, background, true);
+          startTakeover(file, background, true);
           notify("Stopping Paseo's work in this session and taking it over...", "info");
           return;
         }
