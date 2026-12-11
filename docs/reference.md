@@ -66,7 +66,7 @@ Pi runs its built-in commands, such as `/model` or `/session`, only in its termi
 | Command | Result in Paseo |
 | --- | --- |
 | `/name [name]` | Show or set the session name; Paseo's title follows. |
-| `/model [provider/model]` | List the available models, or switch to one (an unambiguous model ID is enough). |
+| `/model [provider/model]` | List the available models with Pi's model labels, or switch to one (an unambiguous model ID is enough). |
 | `/thinking [level]` | Show or set the thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, as the model supports). |
 | `/session` | Show the session file, ID, name, model, thinking level, message counts, token usage, context use and cost. |
 | `/export [file.html\|file.jsonl]` | Write the session on the Pi host: HTML through Pi's own exporter, or the current branch as JSONL. Without a path, Pi picks the HTML file name. |
@@ -182,8 +182,8 @@ The bridge does not enforce a Pi or Paseo runtime version. It uses public interf
 
 | Component | Minimum | Latest reviewed/tested target |
 | --- | --- | --- |
-| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.8.0 |
-| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.19.1 |
+| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.9.0 |
+| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.20.3 |
 
 ### Checking a new release
 

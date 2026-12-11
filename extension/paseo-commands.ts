@@ -3,7 +3,7 @@
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
-type ModelLike = { provider: string; id: string; name?: string };
+type ModelLike = { provider: string; id: string; name?: string; label?: string };
 
 export function modelReference(model: ModelLike | null | undefined): string {
   return model ? `${model.provider}/${model.id}` : "none";
@@ -28,7 +28,8 @@ export function resolveModelArgument<T extends ModelLike>(argument: string, avai
 
 export function formatModelList(available: readonly ModelLike[], current: ModelLike | undefined): string {
   const currentRef = current ? modelReference(current) : undefined;
-  const lines = available.map(model => `${modelReference(model) === currentRef ? "* " : "- "}${modelReference(model)}`);
+  const lines = available.map(model =>
+    `${modelReference(model) === currentRef ? "* " : "- "}${modelReference(model)}${model.label ? ` (${model.label})` : ""}`);
   return [`Current model: ${currentRef ?? "none"}`, "", "Available models:", ...(lines.length ? lines : ["(none with configured credentials)"]),
     "", "Switch with /model <provider/model>, or use Paseo's model picker."].join("\n");
 }

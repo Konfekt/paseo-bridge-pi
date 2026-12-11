@@ -25,6 +25,18 @@ test("/model resolves exact, unique and ambiguous arguments", () => {
   assert.match(formatModelList([], undefined), /none with configured credentials/);
 });
 
+test("/model lists show Pi's model labels", () => {
+  const labelled = [
+    { provider: "llama", id: "qwen3.8", label: "preset" },
+    { provider: "llama", id: "qwen3.8-draft", label: "draft for qwen3.8" },
+    { provider: "openai", id: "gpt-5" },
+  ];
+  const list = formatModelList(labelled, labelled[0]);
+  assert.match(list, /^\* llama\/qwen3\.8 \(preset\)$/m);
+  assert.match(list, /^- llama\/qwen3\.8-draft \(draft for qwen3\.8\)$/m);
+  assert.match(list, /^- openai\/gpt-5$/m);
+});
+
 test("/thinking accepts Pi's levels only", () => {
   assert.equal(parseThinkingLevel(" High "), "high");
   assert.equal(parseThinkingLevel("xhigh"), "xhigh");
