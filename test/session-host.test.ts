@@ -198,23 +198,92 @@ test("when the terminal Pi closes, the chat continues in a background Pi on the 
   }
 });
 
-test("a terminal that disconnects but still owns the session gets the tombstone, not a second writer", async () => {
-  const root = await mkdtemp(join(tmpdir(), "pi-session-host-owner-"));
-  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+/** A controller socket for a live terminal Pi, which this test process stands in for. */
+async function liveTerminal(root: string, sessionFile: string) {
   const controllerPath = inRoot(root, () => pipePathForSession(sessionFile));
   fs.mkdirSync(dirname(controllerPath), { recursive: true });
   const controller = net.createServer();
   controller.listen(controllerPath);
   await once(controller, "listening");
-  // This test process stands in for the live terminal Pi.
   inRoot(root, () => writeRuntimeRecordFile({ kind: "terminal", sessionFile, pid: process.pid, bridgeSocket: controllerPath }, runtimeRegistryDirectory()));
+  return controller;
+}
+
+test("a terminal that disconnects but still owns the session gets the tombstone, not a second writer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-owner-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  const controller = await liveTerminal(root, sessionFile);
   const f = await startShim(["--session", sessionFile], {}, root);
   try {
     const [terminal] = await once(controller, "connection") as [net.Socket];
+    controller.close();
     terminal.destroy();
     const exit = await f.waitFor(frame => frame.type === "process_exit", "tombstone", 9000);
     assert.match(exit.error, /still owns this session/);
     assert.equal(f.launches().length, 0);
+  } finally {
+    controller.close();
+    await f.close();
+  }
+});
+
+test("a dropped connection to a terminal Pi that still runs is attached again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-reattach-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  const controller = await liveTerminal(root, sessionFile);
+  const f = await startShim(["--session", sessionFile], {}, root);
+  try {
+    const [first] = await once(controller, "connection") as [net.Socket];
+    first.write(`${JSON.stringify({ type: "agent_start" })}\n`);
+    await f.waitFor(frame => frame.type === "agent_start", "turn start");
+    f.send({ id: "lost", type: "get_state" });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const reconnected = once(controller, "connection");
+    first.destroy();
+    const failed = await f.waitFor(frame => frame.id === "lost", "pending request failed");
+    assert.equal(failed.success, false);
+    const [second] = await reconnected as [net.Socket];
+    // The turn ended while the connection was down: the shim asks, and ends it for Paseo.
+    const [probe] = await once(second, "data");
+    const request = JSON.parse(String(probe).split("\n")[0]);
+    assert.equal(request.type, "get_state");
+    second.write(`${JSON.stringify({ type: "response", id: request.id, command: "get_state", success: true, data: { isStreaming: false } })}\n`);
+    await f.waitFor(frame => frame.type === "agent_end", "turn ended");
+    f.send({ id: "next", type: "get_state" });
+    const [data] = await once(second, "data");
+    assert.equal(JSON.parse(String(data).split("\n")[0]).id, "next");
+    assert.equal(f.frames().some(frame => frame.type === "process_exit"), false);
+    assert.equal(f.launches().length, 0);
+  } finally {
+    controller.close();
+    await f.close();
+  }
+});
+
+test("a terminal Pi still serving the shim Paseo replaces is attached once it frees up", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-refused-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  const controller = await liveTerminal(root, sessionFile);
+  let refusals = 2;
+  const accepted: net.Socket[] = [];
+  controller.on("connection", socket => {
+    if (refusals-- > 0) {
+      socket.end(`${JSON.stringify({ type: "response", id: null, command: "connect", success: false, error: "pi-paseo-bridge: another controller is already attached to this session" })}\n`);
+      return;
+    }
+    accepted.push(socket);
+  });
+  const f = await startShim(["--session", sessionFile], {}, root);
+  try {
+    const deadline = Date.now() + 6000;
+    while (!accepted.length) {
+      assert(Date.now() < deadline, `never attached: ${JSON.stringify(f.frames())}`);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    f.send({ id: "after", type: "get_state" });
+    const [data] = await once(accepted[0], "data");
+    assert.equal(JSON.parse(String(data).split("\n")[0]).id, "after");
+    assert.equal(f.frames().some(frame => frame.type === "process_exit" || frame.command === "connect"), false);
   } finally {
     controller.close();
     await f.close();
