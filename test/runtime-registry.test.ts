@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { assertNoLiveRuntimeOwner, matchingRuntimeRecords, pipePathForSession, processStartToken, readRuntimeRecords, runtimeOwnerMayBeAlive, runtimeRecordFile } from "../shim/runtime-registry.js";
+import { assertNoLiveRuntimeOwner, matchingRuntimeRecords, readAgentMap, pipePathForSession, processStartToken, readRuntimeRecords, runtimeOwnerMayBeAlive, runtimeRecordFile } from "../shim/runtime-registry.js";
 
 const record = { sessionFile: "/project/session.jsonl", agentId: "agent", pid: 123, processStartToken: "boot:1" };
 test("live owner blocks fallback; missing/reused process permits it", () => {
@@ -45,6 +45,21 @@ test("shim fails closed with a live owner and unavailable socket without spawnin
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Refusing to launch a second Pi/);
     assert.doesNotMatch(result.stderr, /failed to spawn/);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+test("parallel Pi sessions keep each other's agent map entries", { timeout: 20000 }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-agent-map-"));
+  try {
+    const file = path.join(home, "agents.json");
+    const registry = new URL("../shim/runtime-registry.js", import.meta.url).href;
+    const writers = Array.from({ length: 6 }, (_, index) => spawn(process.execPath, ["--input-type=module", "-e",
+      `const { writeAgentMapEntry } = await import(${JSON.stringify(registry)});
+for (let i = 0; i < 50; i += 1) writeAgentMapEntry(${JSON.stringify(path.join(home, `s${index}.jsonl`))}, "agent-${index}", ${JSON.stringify(file)});`],
+      { stdio: "inherit" }));
+    const codes = await Promise.all(writers.map(async writer => (await once(writer, "close"))[0]));
+    assert.deepEqual(codes, [0, 0, 0, 0, 0, 0]);
+    const map = readAgentMap(file);
+    for (let index = 0; index < 6; index += 1) assert.equal(map[path.join(home, `s${index}.jsonl`)], `agent-${index}`);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 test("Linux process identity includes boot and process start", () => {

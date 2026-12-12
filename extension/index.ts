@@ -27,12 +27,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   assertNoLiveRuntimeOwner,
-  bridgeStateDirectory,
   pipePathForSession,
   processStartToken,
+  readAgentMap,
   runtimeRecordFile,
   runtimeRegistryDirectory,
   sessionKey,
+  writeAgentMapEntry,
 } from "../shim/runtime-registry.js";
 import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "../shim/protocol.js";
 import { createDebugLog } from "../shim/debug-log.js";
@@ -1038,7 +1039,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
   function completeTakeover(file: string, agentId: string | undefined): void {
     const ctx = latestCtx;
     if (lifecycleClosed || !ctx || ctx.sessionManager.getSessionFile() !== file) return;
-    if (agentId) writeAgentMapEntry(file, agentId);
+    if (agentId) saveAgent(file, agentId);
     takeoverBlockedFile = null;
     const prompt = takeoverPendingInput;
     takeoverPendingInput = undefined;
@@ -1345,7 +1346,6 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     transport.start();
   }
 
-  const agentMapFile = path.join(bridgeStateDirectory(), "agents.json");
   // Imports can wait for Paseo to start the session's provider.
   const IMPORT_TIMEOUT_MS = 60_000;
   let workspaceAwaitingTitle: string | undefined;
@@ -1386,21 +1386,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     }
   }
 
-  function readAgentMap(): Record<string, string> {
+  function saveAgent(sessionFile: string, agentId: string): void {
     try {
-      const parsed = JSON.parse(fs.readFileSync(agentMapFile, "utf8"));
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function writeAgentMapEntry(sessionFile: string, agentId: string): void {
-    try {
-      fs.mkdirSync(path.dirname(agentMapFile), { recursive: true });
-      const map = readAgentMap();
-      map[sessionKey(sessionFile)] = agentId;
-      fs.writeFileSync(agentMapFile, `${JSON.stringify(map, null, 2)}\n`);
+      writeAgentMapEntry(sessionFile, agentId);
     } catch (err) {
       debugLog(`could not persist agent map: ${String(err)}`);
     }
@@ -1489,7 +1477,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
           if (!result || !isCurrent()) return;
           debugLog(`paseo import placed ${result.agentId} in ${result.workspaceId ?? "the folder workspace"}`);
           workspaceAwaitingTitle = result.untitled ? result.workspaceId : undefined;
-          writeAgentMapEntry(sessionFile, result.agentId);
+          saveAgent(sessionFile, result.agentId);
           adoptAgent(result.agentId, result.reused);
         })
         .catch((err) => {
@@ -1522,7 +1510,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
           if (jsonStart === -1) throw new Error("import returned no JSON result");
           const result = JSON.parse(output.slice(jsonStart));
           if (typeof result.agentId === "string" && result.agentId) {
-            writeAgentMapEntry(sessionFile, result.agentId);
+            saveAgent(sessionFile, result.agentId);
             adoptAgent(result.agentId, false);
           } else {
             throw new Error("import returned no agent ID");
