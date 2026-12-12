@@ -143,15 +143,34 @@ test("oversized controller frames disconnect without dispatching a command", asy
   } finally { await f.close(); }
 });
 
-test("oversized outgoing frames close the controller instead of retaining an unbounded write", async () => {
+test("a large outgoing frame reaches the controller", async () => {
   const f = await fixture();
-  f.client.on("error", () => {});
   try {
-    const closed = new Promise<void>(resolve => f.client.once("close", () => resolve()));
-    f.transport.send({ text: "x".repeat(16 * 1024 * 1024) });
-    assert.equal(f.transport.connected, false);
-    await closed;
-    assert.match(String(f.errors[0]), /frame.*limit/i);
+    f.transport.send({ id: 9, text: "x".repeat(16 * 1024 * 1024) });
+    const deadline = Date.now() + 10_000;
+    while (!(await Promise.race([f.response(9).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 500))]))) {
+      assert(Date.now() < deadline, "large frame never arrived");
+    }
+    assert.equal(f.transport.connected, true);
+    assert.equal(f.errors.length, 0);
+  } finally { await f.close(); }
+});
+
+test("a controller that reads slower than Pi streams slows the stream instead of being dropped", async () => {
+  const f = await fixture();
+  try {
+    // Pi awaits event handlers, which await drained() after each send.
+    let reading = true;
+    const flip = setInterval(() => { reading = !reading; if (reading) f.client.resume(); else f.client.pause(); }, 50);
+    try {
+      const frame = { text: "x".repeat(2 * 1024 * 1024) };
+      for (let index = 0; index < 40 && f.transport.connected; index++) {
+        f.transport.send(frame);
+        await f.transport.drained();
+      }
+    } finally { clearInterval(flip); f.client.resume(); }
+    assert.equal(f.transport.connected, true);
+    assert.equal(f.errors.length, 0);
   } finally { await f.close(); }
 });
 
