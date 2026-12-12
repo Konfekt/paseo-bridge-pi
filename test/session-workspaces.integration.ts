@@ -452,3 +452,112 @@ test("a chat started in Paseo moves to a terminal Pi and back", { skip, timeout:
   await waitForItem(item => item.type === "assistant_message" && item.text === "Session name set: Back in Paseo", "the chat continues in Paseo");
   assert.match(await readFile(sessionFile, "utf8"), /Back in Paseo/);
 });
+
+// Two terminal Pi sessions in one folder on one daemon: each keeps its own
+// agent, workspace, controller and name, also when both restart at once.
+test("two pi sessions in one folder stay separate in stock Paseo", { skip, timeout: 120_000 }, async t => {
+  const paseo = await stockPaseo(t);
+  const sessions = ["aaaaaaaa-1111-4111-8111-111111111111", "bbbbbbbb-2222-4222-8222-222222222222"].map((uuid, index) => ({
+    file: paseo.sessionFile(uuid), notify: path.join(paseo.home, `notify-${index}.jsonl`), name: `Parallel ${index}`,
+  }));
+  const start = () => sessions.map(session => paseo.startSession(session.file, { DIALOG_NOTIFY_FILE: session.notify, PI_PASEO_BRIDGE_DEBUG: "1" }));
+  let children = start();
+  const agents = await paseo.waitForPiAgents(2);
+  assert.equal(agents.length, 2, `both sessions import; stderr: ${paseo.stderr()}`);
+  assert.equal(new Set(agents.map((agent: any) => agent.workspaceId)).size, 2, "each session has its own workspace");
+  const agentFor = (file: string) => agents.find((agent: any) => (agent.persistence?.nativeHandle ?? agent.persistence?.sessionId) === file);
+  for (const session of sessions) assert.ok(agentFor(session.file), `an agent for ${session.file}`);
+  const notices = (file: string) => readFile(file, "utf8").catch(() => "");
+  // Each chat reaches its own terminal Pi, at the same time.
+  await Promise.all(sessions.map(async session => {
+    const agent = agentFor(session.file);
+    await paseo.client.sendAgentMessage(agent.id, `/name ${session.name}`);
+    await paseo.client.waitForFinish(agent.id, 20_000);
+    await paseo.client.sendAgentMessage(agent.id, `/stock-notify From ${session.name}`);
+    await paseo.client.waitForFinish(agent.id, 20_000).catch(() => undefined);
+  }));
+  for (const [index, session] of sessions.entries()) {
+    const other = sessions[1 - index];
+    for (let attempt = 0; attempt < 40 && !(await notices(session.notify)).includes(`From ${session.name}`); attempt += 1) await delay(250);
+    assert.match(await notices(session.notify), new RegExp(`From ${session.name}`), `the chat reaches its terminal; stderr: ${paseo.stderr()}`);
+    assert.doesNotMatch(await notices(session.notify), new RegExp(`From ${other.name}`), "and not the other terminal");
+    const saved = await readFile(session.file, "utf8");
+    assert.match(saved, new RegExp(session.name));
+    assert.doesNotMatch(saved, new RegExp(other.name), "names stay in their own session");
+  }
+  // A daemon restart reattaches both terminals to their own chats.
+  await paseo.restartDaemon();
+  await Promise.all(sessions.map(async session => {
+    const agent = agentFor(session.file);
+    let ok = false;
+    for (let attempt = 0; attempt < 30 && !ok; attempt += 1) {
+      await paseo.client.sendAgentMessage(agent.id, `/stock-notify Again ${session.name}`).catch(() => undefined);
+      await paseo.client.waitForFinish(agent.id, 10_000).catch(() => undefined);
+      ok = (await notices(session.notify)).includes(`Again ${session.name}`);
+      if (!ok) await delay(250);
+    }
+    assert.ok(ok, `after daemon restart ${session.name} reaches its terminal; ${paseo.stderr()}`);
+  }));
+  for (const [index, session] of sessions.entries()) assert.doesNotMatch(await notices(session.notify), new RegExp(`Again ${sessions[1-index].name}`));
+  assert.equal((await paseo.piAgents()).length, 2);
+  // Both terminals close and resume together: each reattaches to its own agent.
+  await Promise.all(children.map(child => { const closed = once(child, "close"); child.stdin!.end(); return closed; }));
+  const debugLog = path.join(paseo.home, ".pi/paseo-bridge/debug.log");
+  await writeFile(debugLog, "");
+  children = start();
+  let log = "";
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    await delay(250);
+    log = await readFile(debugLog, "utf8");
+    if (agents.every((agent: any) => log.includes(`paseo agent id: ${agent.id} (reused)`))) break;
+  }
+  for (const agent of agents) assert.ok(log.includes(`paseo agent id: ${agent.id} (reused)`), `${agent.id} reattaches; stderr: ${paseo.stderr()}`);
+  assert.equal((await paseo.piAgents()).length, 2, "resume keeps two chats");
+  const map = JSON.parse(await readFile(path.join(paseo.home, ".pi/paseo-bridge/agents.json"), "utf8"));
+  for (const session of sessions) assert.equal(map[session.file], agentFor(session.file).id, "the agent map keeps both sessions");
+});
+
+// Sessions the bridge does not import itself appear in Paseo's import list
+// and import from there, each attached to its own terminal Pi.
+test("Paseo imports two open pi sessions of one folder from its session list", { skip, timeout: 120_000 }, async t => {
+  const paseo = await stockPaseo(t);
+  // The in-process daemon lists sessions from its own environment's agent directory.
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = paseo.agentDir;
+  t.after(() => { if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgentDir; });
+  const sessions = ["cccccccc-3333-4333-8333-333333333333", "dddddddd-4444-4444-8444-444444444444"].map((uuid, index) => ({
+    file: paseo.sessionFile(uuid), notify: path.join(paseo.home, `listed-${index}.jsonl`), prompt: `Listed task ${index}`,
+  }));
+  for (const session of sessions) {
+    const child = paseo.startSession(session.file, { DIALOG_FRESH: "1", DIALOG_NOTIFY_FILE: session.notify, PI_PASEO_BRIDGE_IMPORT_SESSIONS: "0" });
+    child.stdin!.write(`${JSON.stringify({ id: "first", type: "append_user", message: session.prompt })}\n`);
+  }
+  let listed: any[] = [];
+  for (let attempt = 0; attempt < 80 && listed.length < 2; attempt += 1) {
+    await delay(250);
+    const recent = await paseo.client.fetchRecentProviderSessions({ cwd: paseo.cwd, providers: ["pi"] });
+    listed = (recent.entries ?? []).filter((entry: any) => sessions.some(session => session.file === entry.providerHandleId));
+  }
+  assert.equal(listed.length, 2, `Paseo lists both sessions; stderr: ${paseo.stderr()}`);
+  assert.deepEqual(await paseo.piAgents(), [], "nothing is imported without the import list");
+  for (const session of sessions) {
+    const status = await paseo.client.importAgent({ providerId: "pi", providerHandleId: session.file, cwd: paseo.cwd, newWorkspace: true });
+    const agentId = status.id ?? status.agent?.id;
+    assert.ok(agentId, `import succeeds: ${JSON.stringify(status)}`);
+    let reached = false;
+    for (let attempt = 0; attempt < 20 && !reached; attempt += 1) {
+      await paseo.client.sendAgentMessage(agentId, `/stock-notify Imported ${session.prompt}`);
+      await paseo.client.waitForFinish(agentId, 10_000).catch(() => undefined);
+      reached = (await readFile(session.notify, "utf8").catch(() => "")).includes(`Imported ${session.prompt}`);
+      if (!reached) await delay(250);
+    }
+    assert.ok(reached, `the imported chat reaches its own terminal Pi; stderr: ${paseo.stderr()}`);
+  }
+  for (const [index, session] of sessions.entries()) {
+    assert.doesNotMatch(await readFile(session.notify, "utf8"), new RegExp(sessions[1 - index].prompt), "and not the other one");
+  }
+  const agents = await paseo.piAgents();
+  assert.equal(agents.length, 2);
+  assert.equal(new Set(agents.map((agent: any) => agent.workspaceId)).size, 2, "each import has its own workspace");
+});
+

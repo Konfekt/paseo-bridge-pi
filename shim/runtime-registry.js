@@ -136,3 +136,48 @@ export function removeRuntimeRecordFile(sessionFile, pid = process.pid, director
     // absent, stale, or replaced by a newer owner
   }
 }
+
+/** Saved session-to-agent map; a cache that Paseo's agent directory can rebuild. */
+export const agentMapFile = () => path.join(bridgeStateDirectory(), "agents.json");
+
+export function readAgentMap(file = agentMapFile()) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Save a session's agent. Pi sessions running in parallel share the map, so a
+ * write holds a short lock and replaces the file atomically: neither a
+ * concurrent writer nor a half-written file drops another session's entry.
+ */
+export function writeAgentMapEntry(sessionFile, agentId, file = agentMapFile()) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lock = `${file}.lock`;
+  let locked = false;
+  for (let attempt = 0; attempt < 200 && !locked; attempt += 1) {
+    try {
+      fs.mkdirSync(lock);
+      locked = true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      // Writers hold the lock for milliseconds; an old lock was left by a crash.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmdirSync(lock); } catch {}
+      pause(10);
+    }
+  }
+  try {
+    const map = readAgentMap(file);
+    map[sessionKey(sessionFile)] = agentId;
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify(map, null, 2)}\n`);
+    fs.renameSync(temporary, file);
+  } finally {
+    if (locked) try { fs.rmdirSync(lock); } catch {}
+  }
+}
