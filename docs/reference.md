@@ -168,7 +168,7 @@ As a fallback, set `PI_PASEO_BRIDGE_SHELL_ENV=1` in the daemon's environment. Th
 
 ### Daemon selection and remote hosts
 
-Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. A password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file.
+Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. A password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file. If the daemon refuses it, the bridge connects again with `PASEO_PASSWORD`, or without a password for an unprotected daemon.
 
 Pi and the daemon importing its sessions must run on the same machine under the same user: Paseo reads the session file by path, and the daemon's shim attaches to the Pi terminal through a local socket recorded under `~/.pi/paseo-bridge`. Pointing `PASEO_HOST` at a daemon on another machine cannot import a session. To use Pi on another machine, install Paseo and the bridge there and add that daemon as a host in the Paseo app, for example with `paseo host add` or by pairing the app with it; its sessions then appear under that host.
 
