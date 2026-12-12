@@ -76,7 +76,7 @@ import {
 } from "./paseo-commands.js";
 import { compactWithResult } from "./compaction-command.js";
 import { projectedUserCaptures, readTextContent } from "./session-projection.js";
-import { createPaseoWsConnection } from "./paseo-ws.js";
+import { createPaseoWsConnection, withHelloFallback } from "./paseo-ws.js";
 import { applyRemoteModel } from "./model-sync.js";
 import { normalizePiEventForPaseo } from "./tool-result-normalization.js";
 import { TurnVisibilityProjection } from "./turn-visibility.js";
@@ -435,33 +435,43 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     // The local daemon's credential admits the bridge without a configured
     // password, as it does Paseo's own CLI. Otherwise PASEO_PASSWORD goes in
     // the hello and, for hosts predating hello auth, the bearer subprotocol.
-    const password = localCredential ? null : readPaseoPassword();
-    const protocols = password ? [`paseo.bearer.${password}`] : undefined;
-    const ws = new WebSocket(url, protocols, socketPath
-      ? { createConnection: () => net.createConnection(socketPath) }
-      : undefined);
-    debugLog(`paseo sync websocket connecting to ${socketPath ?? url}`);
-    return createPaseoWsConnection(ws, {
-      type: "hello",
-      clientId: `pi-paseo-bridge-${process.pid}`,
-      clientType: "cli",
-      protocolVersion: 1,
-      ...(localCredential
-        ? { auth: { kind: "localCredential", token: localCredential } }
-        : password ? { auth: { kind: "password", password } } : {}),
-      // Stock Paseo sends direct permission acknowledgements only to sources
-      // declaring owned subscriptions. No observation subscription is needed.
-      capabilities: { owned_subscriptions: true, all_providers: true },
-    }, {
-      log: debugLog,
-      ...(timeoutMs ? { timeoutMs } : {}),
-      onServerInfo: (info) => {
-        lastPaseoVersion = typeof info.version === "string" ? info.version : undefined;
-        warnOnce(paseoVersionWarning(lastPaseoVersion), (message) => {
-          debugLog(message);
-          notifyTui(message, "warning");
-        });
-      },
+    const connect = (useLocalCredential: boolean) => {
+      const password = useLocalCredential ? null : readPaseoPassword();
+      const protocols = !useLocalCredential && password ? [`paseo.bearer.${password}`] : undefined;
+      const ws = new WebSocket(url, protocols, socketPath
+        ? { createConnection: () => net.createConnection(socketPath) }
+        : undefined);
+      debugLog(`paseo sync websocket connecting to ${socketPath ?? url}`);
+      return createPaseoWsConnection(ws, {
+        type: "hello",
+        clientId: `pi-paseo-bridge-${process.pid}`,
+        clientType: "cli",
+        protocolVersion: 1,
+        ...(useLocalCredential
+          ? { auth: { kind: "localCredential", token: localCredential } }
+          : password ? { auth: { kind: "password", password } } : {}),
+        // Stock Paseo sends direct permission acknowledgements only to sources
+        // declaring owned subscriptions. No observation subscription is needed.
+        capabilities: { owned_subscriptions: true, all_providers: true },
+      }, {
+        log: debugLog,
+        ...(timeoutMs ? { timeoutMs } : {}),
+        onServerInfo: (info) => {
+          lastPaseoVersion = typeof info.version === "string" ? info.version : undefined;
+          warnOnce(paseoVersionWarning(lastPaseoVersion), (message) => {
+            debugLog(message);
+            notifyTui(message, "warning");
+          });
+        },
+      });
+    };
+    if (!localCredential) return connect(false);
+    // A stale credential, or one Paseo 0.21.0 refuses on a non-loopback
+    // address, is rejected. Retry with the password, or without auth for a
+    // passwordless daemon, as Paseo's own clients do.
+    return withHelloFallback(connect(true), () => {
+      debugLog("paseo refused the local credential; retrying without it");
+      return connect(false);
     });
   }
 

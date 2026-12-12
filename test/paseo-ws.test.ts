@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPaseoWsConnection, type PaseoSocket } from "../extension/paseo-ws.ts";
+import { createPaseoWsConnection, withHelloFallback, type PaseoSocket } from "../extension/paseo-ws.ts";
 
 class Socket implements PaseoSocket {
   onopen: PaseoSocket["onopen"] = null;
@@ -128,4 +128,31 @@ test("server_info is passed to the observer, and a throwing observer does not bl
   assert.equal((await pending).ok, true);
   assert.deepEqual(seen, ["0.16.0"]);
   conn.close();
+});
+
+test("a refused local credential falls back to a second hello; other failures do not", async () => {
+  const local = fixture();
+  const retry = fixture();
+  let opened = 0;
+  const conn = withHelloFallback(local.conn, () => { opened++; return retry.conn; });
+  const pending = conn.requestWithId("one", { type: "fetch_agents_request", requestId: "one" });
+  local.socket.onopen?.();
+  local.socket.message({ type: "hello.rejected", reason: "incorrect_password" });
+  await tick(); await tick();
+  assert.equal(opened, 1);
+  retry.socket.onopen?.(); retry.socket.ack();
+  await tick(); await tick();
+  assert.equal(retry.socket.sent[1].message.requestId, "one");
+  retry.socket.response("one", { accepted: true });
+  assert.deepEqual(await pending, { requestId: "one", accepted: true });
+  conn.close();
+  assert.equal(retry.socket.closed, true);
+
+  const closed = fixture();
+  let reopened = 0;
+  const other = withHelloFallback(closed.conn, () => { reopened++; return fixture().conn; });
+  closed.socket.onopen?.();
+  closed.socket.close();
+  await assert.rejects(other.requestWithId("two", {}), /connection closed/);
+  assert.equal(reopened, 0);
 });
