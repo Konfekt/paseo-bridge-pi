@@ -33,6 +33,8 @@ const SHIM_ID_PREFIX = "pi-paseo-shim:";
 const CONNECT_TIMEOUT_MS = 500;
 const CHILD_STOP_TIMEOUT_MS = 5000;
 const OWNER_RELEASE_WAIT_MS = 5000;
+const REATTACH_POLL_MS = 250;
+const REATTACH_STABLE_MS = 2000;
 const REPLY_TIMEOUT_MS = 10_000;
 const HANDOFF_POLL_MS = 500;
 const SESSION_CHANGING_COMMANDS = new Set(["new_session", "switch_session", "fork", "clone"]);
@@ -130,6 +132,8 @@ export function createSessionHost(options) {
 	// Paseo requests the current backend has not answered, and whether a turn runs.
 	const pending = new Map();
 	let turnActive = false;
+	// While a lost terminal connection is retried: its deadline and whether the terminal refused this shim.
+	let reattach = null;
 
 	const debugLog = createDebugLog(env);
 	const trace = (direction, line) => debugLog(`${direction} ${String(line).slice(0, 400)}`);
@@ -194,11 +198,25 @@ export function createSessionHost(options) {
 	function attachTerminal(socket, sessionFile) {
 		socket.setNoDelay?.(true);
 		pending.clear();
-		turnActive = false;
-		const state = { kind: "terminal", socket, sessionFile };
+		const reattached = reattach !== null;
+		if (!reattached) turnActive = false;
+		const state = { kind: "terminal", socket, sessionFile, since: Date.now(), refused: false };
 		backend = state;
 		lineReader(socket, (line, msg) => {
 			if (backend !== state) return;
+			if (msg?.type === "response" && msg.id == null && msg.command === "connect" && msg.success === false) {
+				// The terminal Pi still serves another controller, such as a shim Paseo is replacing.
+				state.refused = true;
+				return;
+			}
+			if (msg?.type === "response" && typeof msg.id === "string" && msg.id.startsWith(SHIM_ID_PREFIX)) {
+				// A turn that ended while the connection was down never sent its end to Paseo.
+				if (msg.success && turnActive && msg.data?.isStreaming === false) {
+					turnActive = false;
+					writeFrame({ type: "agent_end", messages: [] });
+				}
+				return;
+			}
 			if (msg?.type === "response") pending.delete(msg.id);
 			if (msg) trackTurn(msg);
 			writeLine(line);
@@ -207,26 +225,57 @@ export function createSessionHost(options) {
 		const onLost = () => {
 			if (lost) return;
 			lost = true;
-			if (backend === state) void terminalLost(sessionFile);
+			if (backend === state) void terminalLost(state);
 		};
 		socket.on("close", onLost);
 		socket.on("error", onLost);
+		if (reattached && turnActive) socket.write(jsonLine({ id: SHIM_ID_PREFIX + "reattach", type: "get_state" }));
 		flushHeld();
 	}
 
-	async function terminalLost(sessionFile) {
-		if (inputEnded) return finish(0);
-		backend = { kind: "pending" };
-		if (!resumeEnabled) return tombstone(sessionFile);
-		// The terminal removes its record before it closes the controller; a
-		// crashed Pi leaves a record whose process is gone.
-		const deadline = Date.now() + OWNER_RELEASE_WAIT_MS;
-		while (liveTerminalOwner(sessionFile) && Date.now() < deadline) await sleep(100);
-		if (inputEnded) return finish(0);
-		if (liveTerminalOwner(sessionFile)) return tombstone(sessionFile);
-		const reason = "The terminal Pi closed before answering; Pi now continues this session in the background.";
+	/** Fail the requests a lost connection can no longer answer. */
+	function failPending(reason) {
 		for (const [id, command] of pending) writeFrame(failure(id, command, reason));
 		pending.clear();
+	}
+
+	async function terminalLost(state) {
+		const { sessionFile } = state;
+		if (inputEnded) return finish(0);
+		backend = { kind: "pending" };
+		// A connection that held for a while starts a new reattach window.
+		const fresh = !reattach || Date.now() - state.since > REATTACH_STABLE_MS;
+		if (fresh) reattach = { deadline: Date.now() + takeoverWaitMs, refused: false };
+		reattach.refused = state.refused;
+		failPending("The connection to the terminal Pi dropped before it answered; Paseo reconnects to it.");
+		// A terminal Pi that is still running keeps its controller open: attach again
+		// rather than give up on a session it still serves. One that quits removes its
+		// record before it closes the controller; a crashed Pi leaves a dead process.
+		let first = fresh;
+		const closedBy = Date.now() + OWNER_RELEASE_WAIT_MS;
+		while (!inputEnded && Date.now() < reattach.deadline && liveTerminalOwner(sessionFile)) {
+			// A terminal that closed its controller (/paseo-bridge disconnect) is not coming back.
+			if (Date.now() > closedBy) break;
+			if (!first) await sleep(REATTACH_POLL_MS);
+			first = false;
+			let records = [];
+			try { records = matchingRuntimeRecords(sessionFile, null); } catch {}
+			for (const endpoint of terminalEndpoints(sessionFile, records)) {
+				const socket = await tryConnect(endpoint);
+				if (!socket) continue;
+				if (inputEnded) {
+					socket.destroy();
+					break;
+				}
+				attachTerminal(socket, sessionFile);
+				return;
+			}
+		}
+		const refused = reattach.refused;
+		reattach = null;
+		if (inputEnded) return finish(0);
+		if (!resumeEnabled || liveTerminalOwner(sessionFile)) return tombstone(sessionFile, refused);
+		failPending("The terminal Pi closed before answering; Pi now continues this session in the background.");
 		if (turnActive) writeFrame({ type: "agent_end", messages: [] });
 		turnActive = false;
 		const ref = sessionIdFromFile(sessionFile) ?? sessionFile;
@@ -247,10 +296,12 @@ export function createSessionHost(options) {
 		}
 	}
 
-	function tombstone(sessionFile) {
+	function tombstone(sessionFile, refused = false) {
 		const ref = sessionIdFromFile(sessionFile) ?? sessionFile;
 		const live = liveTerminalOwner(sessionFile);
-		const message = live
+		const message = live && refused
+			? `The terminal Pi (PID ${live.pid}) is attached to another Paseo chat for this session. Continue there, or quit that Pi and reload this chat.`
+			: live
 			? `The terminal Pi (PID ${live.pid}) disconnected from Paseo but still owns this session. Reconnect it with /paseo-bridge connect in that terminal, or quit it there.`
 			: `The terminal pi session has ended. Resume it from the project directory with: pi --session ${ref}.`;
 		// Fails any in-flight turn: Paseo treats process_exit as a fatal runtime event.

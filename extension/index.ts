@@ -1689,6 +1689,7 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
         return;
       }
       for (const frame of visible) send(frame);
+      await transport?.drained();
     });
   }
 

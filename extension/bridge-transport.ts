@@ -5,6 +5,8 @@ import * as path from "node:path";
 
 const MAX_CONTROLLER_FRAME_BYTES = 16 * 1024 * 1024;
 const MAX_CONTROLLER_WRITE_QUEUE_BYTES = 32 * 1024 * 1024;
+const CONTROLLER_HIGH_WATER_BYTES = 4 * 1024 * 1024;
+const CONTROLLER_DRAIN_WAIT_MS = 10_000;
 const RELOAD_ADOPTION_TIMEOUT_MS = 90_000;
 
 type Callbacks = {
@@ -69,20 +71,37 @@ export class BridgeTransport {
     if (!this.connected) return;
     const socket = this.client!;
     try {
-      const frame = `${JSON.stringify(value)}\n`;
-      const frameBytes = Buffer.byteLength(frame);
-      if (frameBytes > MAX_CONTROLLER_FRAME_BYTES) {
-        this.callbacks?.error(new Error("Controller output frame exceeds the 16 MiB limit"));
-        socket.destroy();
-        return;
-      }
-      if (socket.writableLength + frameBytes > MAX_CONTROLLER_WRITE_QUEUE_BYTES) {
+      // Pi's own RPC output has no frame limit: a large event, such as the end of a long
+      // turn, must reach Paseo. Only a controller that stopped reading is dropped.
+      if (socket.writableLength > MAX_CONTROLLER_WRITE_QUEUE_BYTES) {
         this.callbacks?.error(new Error("Controller write queue exceeds the 32 MiB limit"));
         socket.destroy();
         return;
       }
-      socket.write(frame);
+      socket.write(`${JSON.stringify(value)}\n`);
     } catch (error) { this.callbacks?.error(error); }
+  }
+
+  /**
+   * Resolves once the controller has read most of what was sent. Pi waits for event
+   * handlers, so awaiting this slows a fast stream to the controller's pace, as Pi's
+   * own blocking RPC output does, instead of overflowing the queue.
+   */
+  drained(): Promise<void> {
+    const socket = this.client;
+    if (!socket || socket.destroyed || socket.writableLength <= CONTROLLER_HIGH_WATER_BYTES) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        socket.off("drain", done);
+        socket.off("close", done);
+        resolve();
+      };
+      const timer = setTimeout(done, CONTROLLER_DRAIN_WAIT_MS);
+      timer.unref?.();
+      socket.once("drain", done);
+      socket.once("close", done);
+    });
   }
 
   /** Best effort: teardown also runs from timers, where a throw would crash Pi. */
