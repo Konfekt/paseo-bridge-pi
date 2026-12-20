@@ -132,6 +132,11 @@ export function createSessionHost(options) {
 	// Paseo requests the current backend has not answered, and whether a turn runs.
 	const pending = new Map();
 	let turnActive = false;
+	// Open foreground tool calls and already-forwarded completions for the current terminal.
+	const activeTools = new Map();
+	const seenToolEnds = new Set();
+	const seenCustomMessages = new Set();
+	let lastSyncedOffset = 0;
 	// While a lost terminal connection is retried: its deadline and whether the terminal refused this shim.
 	let reattach = null;
 
@@ -153,9 +158,108 @@ export function createSessionHost(options) {
 		exit(code);
 	}
 
+	function sessionFileSize(sessionFile) {
+		if (!sessionFile) return 0;
+		try {
+			return fs.statSync(sessionFile).size;
+		} catch {
+			return 0;
+		}
+	}
+
+	function customMessageKey(message) {
+		return JSON.stringify([message?.customType ?? null, message?.content ?? null, message?.details ?? null]);
+	}
+
 	function trackTurn(msg) {
-		if (msg.type === "agent_start") turnActive = true;
-		else if (msg.type === "agent_settled" || (msg.type === "agent_end" && msg.willRetry !== true)) turnActive = false;
+		if (msg.type === "agent_start") {
+			turnActive = true;
+		} else if (msg.type === "tool_execution_start" && typeof msg.toolCallId === "string") {
+			activeTools.set(msg.toolCallId, typeof msg.toolName === "string" ? msg.toolName : "");
+		} else if (msg.type === "tool_execution_end" && typeof msg.toolCallId === "string") {
+			activeTools.delete(msg.toolCallId);
+			seenToolEnds.add(msg.toolCallId);
+		} else if (msg.type === "message_end" && msg.message?.role === "custom") {
+			seenCustomMessages.add(customMessageKey(msg.message));
+		} else if (msg.type === "agent_settled" || (msg.type === "agent_end" && msg.willRetry !== true)) {
+			turnActive = false;
+			activeTools.clear();
+		}
+	}
+
+	function closeAbandonedTools(reason) {
+		if (!activeTools.size) return;
+		for (const [toolCallId, toolName] of activeTools) {
+			seenToolEnds.add(toolCallId);
+			writeFrame({
+				type: "tool_execution_end",
+				toolCallId,
+				toolName,
+				result: { content: [{ type: "text", text: reason }] },
+				isError: true,
+			});
+		}
+		activeTools.clear();
+	}
+
+	/** Replay toolResult/custom_message entries appended to the JSONL while disconnected. */
+	function replayMissedCompletions(sessionFile) {
+		if (!sessionFile) return;
+		let fd;
+		try {
+			const size = fs.statSync(sessionFile).size;
+			if (size < lastSyncedOffset) lastSyncedOffset = size;
+			const toRead = size - lastSyncedOffset;
+			if (toRead <= 0) return;
+			fd = fs.openSync(sessionFile, "r");
+			const buffer = Buffer.alloc(toRead);
+			const bytesRead = fs.readSync(fd, buffer, 0, toRead, lastSyncedOffset);
+			if (bytesRead <= 0) return;
+			const slice = buffer.subarray(0, bytesRead);
+			const lastNewline = slice.lastIndexOf(10);
+			if (lastNewline < 0) return;
+			lastSyncedOffset += lastNewline + 1;
+			for (const line of slice.subarray(0, lastNewline).toString("utf8").split("\n")) {
+				const entry = parseJson(line);
+				if (!entry || typeof entry !== "object") continue;
+				if (entry.type === "message" && entry.message?.role === "toolResult") {
+					const message = entry.message;
+					const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : null;
+					if (!toolCallId || seenToolEnds.has(toolCallId)) continue;
+					seenToolEnds.add(toolCallId);
+					activeTools.delete(toolCallId);
+					writeFrame({
+						type: "tool_execution_end",
+						toolCallId,
+						toolName: typeof message.toolName === "string" ? message.toolName : "",
+						result: {
+							content: message.content ?? [],
+							...(message.details !== undefined ? { details: message.details } : {}),
+						},
+						isError: message.isError === true,
+					});
+				} else if (entry.type === "custom_message") {
+					const message = {
+						role: "custom",
+						customType: entry.customType,
+						content: entry.content,
+						display: entry.display,
+						...(entry.details !== undefined ? { details: entry.details } : {}),
+						...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
+					};
+					const key = customMessageKey(message);
+					if (seenCustomMessages.has(key)) continue;
+					seenCustomMessages.add(key);
+					writeFrame({ type: "message_end", message });
+				}
+			}
+		} catch {
+			// Missing or unreadable session file: nothing to replay.
+		} finally {
+			if (fd !== undefined) {
+				try { fs.closeSync(fd); } catch {}
+			}
+		}
 	}
 
 	function flushHeld() {
@@ -199,7 +303,13 @@ export function createSessionHost(options) {
 		socket.setNoDelay?.(true);
 		pending.clear();
 		const reattached = reattach !== null;
-		if (!reattached) turnActive = false;
+		if (!reattached) {
+			turnActive = false;
+			activeTools.clear();
+			seenToolEnds.clear();
+			seenCustomMessages.clear();
+			lastSyncedOffset = sessionFileSize(sessionFile);
+		}
 		const state = { kind: "terminal", socket, sessionFile, since: Date.now(), refused: false };
 		backend = state;
 		lineReader(socket, (line, msg) => {
@@ -212,7 +322,9 @@ export function createSessionHost(options) {
 			if (msg?.type === "response" && typeof msg.id === "string" && msg.id.startsWith(SHIM_ID_PREFIX)) {
 				// A turn that ended while the connection was down never sent its end to Paseo.
 				if (msg.success && turnActive && msg.data?.isStreaming === false) {
+					replayMissedCompletions(sessionFile);
 					turnActive = false;
+					activeTools.clear();
 					writeFrame({ type: "agent_end", messages: [] });
 				}
 				return;
@@ -229,7 +341,10 @@ export function createSessionHost(options) {
 		};
 		socket.on("close", onLost);
 		socket.on("error", onLost);
-		if (reattached && turnActive) socket.write(jsonLine({ id: SHIM_ID_PREFIX + "reattach", type: "get_state" }));
+		if (reattached) {
+			replayMissedCompletions(sessionFile);
+			if (turnActive) socket.write(jsonLine({ id: SHIM_ID_PREFIX + "reattach", type: "get_state" }));
+		}
 		flushHeld();
 	}
 
@@ -276,6 +391,8 @@ export function createSessionHost(options) {
 		if (inputEnded) return finish(0);
 		if (!resumeEnabled || liveTerminalOwner(sessionFile)) return tombstone(sessionFile, refused);
 		failPending("The terminal Pi closed before answering; Pi now continues this session in the background.");
+		replayMissedCompletions(sessionFile);
+		closeAbandonedTools("The terminal Pi closed before this tool call finished.");
 		if (turnActive) writeFrame({ type: "agent_end", messages: [] });
 		turnActive = false;
 		const ref = sessionIdFromFile(sessionFile) ?? sessionFile;
@@ -307,6 +424,7 @@ export function createSessionHost(options) {
 		// Fails any in-flight turn: Paseo treats process_exit as a fatal runtime event.
 		writeFrame({ type: "process_exit", error: message });
 		pending.clear();
+		activeTools.clear();
 		backend = { kind: "tombstone", message };
 		flushHeld();
 	}

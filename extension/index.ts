@@ -58,7 +58,7 @@ import {
 } from "./import-placement.js";
 import { BridgeTransport, retainBridgeForReload, takeBridgeAfterReload, discardRetainedBridge } from "./bridge-transport.js";
 import { isRuntimeReloadCommand, requireIdleReload, validateReloadPrompt } from "./reload-command.js";
-import { abortAndAcknowledge, waitForSettlement } from "./abort-dispatch.js";
+import { abortAndAcknowledge, isStoppedTurnCompletion, waitForSettlement } from "./abort-dispatch.js";
 import { resolvePaseoWsTarget } from "./paseo-endpoint.js";
 import { dispatchPaseoPrompt } from "./prompt-dispatch.js";
 import { remoteUserContent } from "./remote-user-content.js";
@@ -1684,8 +1684,14 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       const normalized = normalizePiEventForPaseo(event);
       const visible = turnVisibility.project(normalized as Record<string, any>);
       if (stoppedTurn) {
-        // Paseo has already ended this turn; its late events would end the next one.
+        // Paseo has already ended this turn; suppress turn/assistant frames
+        // that would leak into or end the next one, while still forwarding tool
+        // and custom completion notices so subagents do not stay running.
+        for (const frame of visible) {
+          if (isStoppedTurnCompletion(frame)) send(frame);
+        }
         if (eventName === "agent_settled") stoppedTurn.finish();
+        await transport?.drained();
         return;
       }
       for (const frame of visible) send(frame);
