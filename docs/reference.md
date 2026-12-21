@@ -154,7 +154,7 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | `PASEO_CLI` | Select the Paseo CLI executable. |
 | `PASEO_HOME` | Select the local daemon's home, as for Paseo itself. Registration writes `$PASEO_HOME/config.json`. |
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
-| `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge with its local credential. |
+| `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge through its owner endpoint or local credential. |
 | `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, when the daemon's `PATH` does not include `pi`, for example a service install. |
 | `PI_PASEO_BRIDGE_SHELL_ENV=1` | Fallback: start Pi from Paseo with the login shell's variables added to the daemon's environment (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). Off by default. |
 
@@ -170,7 +170,7 @@ As a fallback, set `PI_PASEO_BRIDGE_SHELL_ENV=1` in the daemon's environment. Th
 
 ### Daemon selection and remote hosts
 
-Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. A password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file. If the daemon refuses it, the bridge connects again with `PASEO_PASSWORD`, or without a password for an unprotected daemon.
+Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. When the pid file names an owner endpoint (a private Unix socket or named pipe), the bridge connects there instead, also when `PASEO_HOST` names the same daemon; the daemon admits it without a password. Otherwise a password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file. If the daemon refuses it, the bridge connects again with `PASEO_PASSWORD`, or without a password for an unprotected daemon.
 
 Pi and the daemon importing its sessions must run on the same machine under the same user: Paseo reads the session file by path, and the daemon's shim attaches to the Pi terminal through a local socket recorded under `~/.pi/paseo-bridge`. Pointing `PASEO_HOST` at a daemon on another machine cannot import a session. To use Pi on another machine, install Paseo and the bridge there and add that daemon as a host in the Paseo app, for example with `paseo host add` or by pairing the app with it; its sessions then appear under that host.
 
@@ -185,7 +185,7 @@ The bridge does not enforce a Pi or Paseo runtime version. It uses public interf
 | Component | Minimum | Latest reviewed/tested target |
 | --- | --- | --- |
 | Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.10.0 |
-| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.21.1 |
+| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.22.2 |
 
 ### Checking a new release
 

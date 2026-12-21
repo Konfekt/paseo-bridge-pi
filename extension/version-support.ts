@@ -5,7 +5,7 @@ import * as piSdk from "@earendil-works/pi-coding-agent";
 const PI_MIN_VERSION = "1.0.0";
 export const PI_TESTED_VERSION = "1.10.0";
 const PASEO_MIN_VERSION = "0.13.0";
-const PASEO_TESTED_VERSION = "0.21.1";
+const PASEO_TESTED_VERSION = "0.22.2";
 
 type Release = { core: [number, number, number]; prerelease: boolean };
 
