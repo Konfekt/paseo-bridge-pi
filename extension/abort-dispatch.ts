@@ -90,3 +90,15 @@ export async function waitForSettlement(idle: Promise<void>, timeoutMs: number):
     clearTimeout(timer);
   }
 }
+
+/**
+ * Late completion frames that must still reach Paseo while an aborted turn
+ * unwinds, so finished tool calls and subagent notices do not stay "running".
+ */
+export function isStoppedTurnCompletion(frame: unknown): boolean {
+  if (!frame || typeof frame !== "object") return false;
+  const event = frame as { type?: unknown; message?: { role?: unknown } };
+  if (event.type === "tool_execution_end") return true;
+  if (event.type === "message_end" && event.message?.role === "custom") return true;
+  return false;
+}

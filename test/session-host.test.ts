@@ -289,3 +289,94 @@ test("a terminal Pi still serving the shim Paseo replaces is attached once it fr
     await f.close();
   }
 });
+
+test("closing a terminal Pi ends abandoned foreground tool calls before agent_end", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-abandoned-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  const controllerPath = inRoot(root, () => pipePathForSession(sessionFile));
+  fs.mkdirSync(dirname(controllerPath), { recursive: true });
+  const controller = net.createServer();
+  controller.listen(controllerPath);
+  await once(controller, "listening");
+  const f = await startShim(["--session", sessionFile], {}, root);
+  try {
+    const [terminal] = await once(controller, "connection") as [net.Socket];
+    terminal.write(
+      JSON.stringify({ type: "agent_start" }) + "\n" +
+      JSON.stringify({ type: "tool_execution_start", toolCallId: "tc-done", toolName: "subagent" }) + "\n" +
+      JSON.stringify({ type: "tool_execution_start", toolCallId: "tc-abandoned", toolName: "subagent" }) + "\n" +
+      JSON.stringify({ type: "tool_execution_end", toolCallId: "tc-done", toolName: "subagent", result: { content: [] }, isError: false }) + "\n",
+    );
+    await f.waitFor(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-done", "completed tool");
+    terminal.destroy();
+    const ended = await f.waitFor(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-abandoned", "abandoned tool closed");
+    assert.equal(ended.isError, true);
+    assert.equal(ended.toolName, "subagent");
+    await f.waitFor(frame => frame.type === "agent_end", "turn ended");
+    const frames = f.frames();
+    const abandonedIdx = frames.findIndex(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-abandoned");
+    const agentEndIdx = frames.findIndex(frame => frame.type === "agent_end");
+    assert.ok(abandonedIdx >= 0 && abandonedIdx < agentEndIdx, "abandoned tool ends before agent_end");
+    assert.equal(frames.filter(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-done").length, 1);
+  } finally {
+    controller.close();
+    await f.close();
+  }
+});
+
+test("reattaching to a terminal Pi replays missed toolResult and custom_message completions once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-replay-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  fs.writeFileSync(sessionFile, JSON.stringify({ type: "session", id: "0123456789abcdef0123" }) + "\n");
+  const controller = await liveTerminal(root, sessionFile);
+  const f = await startShim(["--session", sessionFile], {}, root);
+  try {
+    const [first] = await once(controller, "connection") as [net.Socket];
+    const seenNotice = { role: "custom", customType: "subagent-notify", content: "already seen", display: true, details: { id: "seen-1" } };
+    first.write(
+      JSON.stringify({ type: "tool_execution_end", toolCallId: "tc-seen", toolName: "subagent", result: { content: [] }, isError: false }) + "\n" +
+      JSON.stringify({ type: "message_end", message: seenNotice }) + "\n",
+    );
+    await f.waitFor(frame => frame.type === "message_end" && frame.message?.details?.id === "seen-1", "live custom notice");
+
+    const reconnected = once(controller, "connection");
+    first.destroy();
+    // While disconnected, Pi persists both the already-forwarded entries and two new completions.
+    fs.appendFileSync(
+      sessionFile,
+      JSON.stringify({ type: "message", id: "e1", message: { role: "toolResult", toolCallId: "tc-seen", toolName: "subagent", content: [], isError: false } }) + "\n" +
+      JSON.stringify({ type: "custom_message", id: "e2", customType: "subagent-notify", content: "already seen", display: true, details: { id: "seen-1" } }) + "\n" +
+      JSON.stringify({ type: "message", id: "e3", message: { role: "toolResult", toolCallId: "tc-missed", toolName: "subagent", content: [{ type: "text", text: "done" }], details: { mode: "single", results: [{ agent: "code-fixer", exitCode: 0 }] }, isError: false } }) + "\n" +
+      JSON.stringify({ type: "custom_message", id: "e4", customType: "subagent-notify", content: "Background task completed", display: true, details: { id: "missed-1", status: "completed" } }) + "\n",
+    );
+
+    const [second] = await reconnected as [net.Socket];
+    const missedTool = await f.waitFor(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-missed", "missed toolResult replayed");
+    assert.equal(missedTool.toolName, "subagent");
+    assert.equal(missedTool.isError, false);
+    assert.deepEqual(missedTool.result.details, { mode: "single", results: [{ agent: "code-fixer", exitCode: 0 }] });
+
+    const missedNotice = await f.waitFor(frame => frame.type === "message_end" && frame.message?.details?.id === "missed-1", "missed custom_message replayed");
+    assert.equal(missedNotice.message.role, "custom");
+    assert.equal(missedNotice.message.customType, "subagent-notify");
+
+    // Reattaching a second time must not replay any of the completions again.
+    const reconnectedAgain = once(controller, "connection");
+    second.destroy();
+    const [third] = await reconnectedAgain as [net.Socket];
+    f.send({ id: "ping", type: "get_state" });
+    const [probe] = await once(third, "data");
+    const req = JSON.parse(String(probe).split("\n")[0]);
+    third.write(JSON.stringify({ type: "response", id: req.id, command: "get_state", success: true, data: {} }) + "\n");
+    await f.waitFor(frame => frame.id === "ping", "third connection healthy");
+
+    const frames = f.frames();
+    assert.equal(frames.filter(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-seen").length, 1);
+    assert.equal(frames.filter(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-missed").length, 1);
+    assert.equal(frames.filter(frame => frame.type === "message_end" && frame.message?.details?.id === "seen-1").length, 1);
+    assert.equal(frames.filter(frame => frame.type === "message_end" && frame.message?.details?.id === "missed-1").length, 1);
+  } finally {
+    controller.close();
+    await f.close();
+  }
+});

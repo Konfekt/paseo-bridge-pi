@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { abortAndAcknowledge, waitForSettlement } from "../extension/abort-dispatch.ts";
+import { abortAndAcknowledge, isStoppedTurnCompletion, waitForSettlement } from "../extension/abort-dispatch.ts";
 
 test("acknowledges an abort that settles at once", async () => {
   let aborted = false;
@@ -72,4 +72,17 @@ test("missing context and synchronous dispatch failures do not claim cancellatio
   await assert.rejects(abortAndAcknowledge({
     abort() { throw failure; }, isIdle() { assert.fail("must not inspect idle after failure"); },
   }), error => error === failure);
+});
+
+test("stopped turns still forward tool_execution_end and custom message_end completions", () => {
+  assert.equal(isStoppedTurnCompletion({ type: "tool_execution_end", toolCallId: "tc-1", isError: false }), true);
+  assert.equal(isStoppedTurnCompletion({ type: "message_end", message: { role: "custom", customType: "subagent-notify", content: "done" } }), true);
+  assert.equal(isStoppedTurnCompletion({ type: "message_end", message: { role: "assistant", content: [] } }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "message_end", message: { role: "user", content: "hi" } }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "message_start", message: { role: "custom", customType: "subagent-notify" } }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "agent_start" }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "turn_start" }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "agent_end", messages: [] }), false);
+  assert.equal(isStoppedTurnCompletion({ type: "agent_settled" }), false);
+  assert.equal(isStoppedTurnCompletion(null), false);
 });
