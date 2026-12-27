@@ -184,8 +184,8 @@ The bridge does not enforce a Pi or Paseo runtime version. It uses public interf
 
 | Component | Minimum | Latest reviewed/tested target |
 | --- | --- | --- |
-| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.10.0 |
-| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.22.2 |
+| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.12.0 |
+| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.22.4 |
 
 ### Checking a new release
 

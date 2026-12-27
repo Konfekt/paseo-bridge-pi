@@ -3,9 +3,9 @@ import * as piSdk from "@earendil-works/pi-coding-agent";
 // Reviewed/tested targets; docs/reference.md records verification limits.
 // Newer releases and pre-releases are attempted with a one-time warning.
 const PI_MIN_VERSION = "1.0.0";
-export const PI_TESTED_VERSION = "1.10.0";
+export const PI_TESTED_VERSION = "1.12.0";
 const PASEO_MIN_VERSION = "0.13.0";
-const PASEO_TESTED_VERSION = "0.22.2";
+const PASEO_TESTED_VERSION = "0.22.4";
 
 type Release = { core: [number, number, number]; prerelease: boolean };
 
