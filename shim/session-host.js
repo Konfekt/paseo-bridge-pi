@@ -26,7 +26,8 @@ import {
 	writeRuntimeRecordFile,
 } from "./runtime-registry.js";
 
-import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "./protocol.js";
+import { FRAME_MARKER, SHIM_PROTOCOL_ENV, isSubagentMessage } from "./protocol.js";
+import { normalizePiEventForPaseo } from "../extension/tool-result-normalization.ts";
 
 export { FRAME_MARKER, SHIM_PROTOCOL_ENV };
 const SHIM_ID_PREFIX = "pi-paseo-shim:";
@@ -132,10 +133,12 @@ export function createSessionHost(options) {
 	// Paseo requests the current backend has not answered, and whether a turn runs.
 	const pending = new Map();
 	let turnActive = false;
-	// Open foreground tool calls and already-forwarded completions for the current terminal.
+	// Foreground tools and background subagents of the current terminal, and completions already sent.
 	const activeTools = new Map();
-	const seenToolEnds = new Set();
-	const seenCustomMessages = new Set();
+	const backgroundAgents = new Map();
+	const agentCalls = new Map();
+	const processedEntries = new Set();
+	let deliveredNotifications = [];
 	let lastSyncedOffset = 0;
 	// While a lost terminal connection is retried: its deadline and whether the terminal refused this shim.
 	let reattach = null;
@@ -167,97 +170,172 @@ export function createSessionHost(options) {
 		}
 	}
 
-	function customMessageKey(message) {
-		return JSON.stringify([message?.customType ?? null, message?.content ?? null, message?.details ?? null]);
+	const notificationKey = (message) =>
+		JSON.stringify([message.customType, message.content ?? [], message.details ?? null]);
+	const agentFinished = (status) =>
+		["completed", "steered", "error", "aborted", "stopped"].includes(status);
+
+	function trackSubagents(msg) {
+		if (msg.type === "tool_execution_end"
+			&& ["Agent", "steer_subagent", "get_subagent_result"].includes(msg.toolName)) {
+			const details = msg.result?.details;
+			if (typeof details?.agentId !== "string" || !details.agentId) return;
+			if (agentFinished(details.status)) backgroundAgents.delete(details.agentId);
+			else if (msg.toolName === "Agent" && (details.status === "running" || details.status === "queued"))
+				backgroundAgents.set(details.agentId, msg.toolCallId);
+			else if (msg.toolName === "steer_subagent" && details.status === "running" && !backgroundAgents.has(details.agentId))
+				backgroundAgents.set(details.agentId, null);
+		} else if (msg.type === "message_end" && msg.message?.role === "custom"
+			&& ["subagent-notification", "subagent-update"].includes(msg.message.customType)) {
+			const { details, content } = msg.message;
+			const text = typeof content === "string" ? content
+				: Array.isArray(content) ? content.map((part) => part?.text ?? "").join("\n") : "";
+			const blocks = [...text.matchAll(/<task-notification>\n([\s\S]*?)\n<\/task-notification>/g)].map(([, block]) => {
+				const tag = (name) => new RegExp("^<" + name + ">(.*)</" + name + ">$", "m").exec(block)?.[1];
+				const label = tag("status");
+				return {
+					id: tag("task-id"),
+					toolUseId: tag("tool-use-id"),
+					status: label === undefined ? "running"
+						: label === "Wrapped up (turn limit)" ? "steered"
+						: label.startsWith("Error:") ? "error"
+						: label.startsWith("Aborted") ? "aborted"
+						: label === "Stopped" ? "stopped" : "completed",
+				};
+			});
+			const entries = typeof details?.id === "string" && typeof details.status === "string"
+				? [details, ...(Array.isArray(details.others) ? details.others : [])] : blocks;
+			for (const entry of entries) {
+				if (!entry || !backgroundAgents.has(entry.id) || !agentFinished(entry.status)) continue;
+				const toolUseId = blocks.find((block) => block.id === entry.id)?.toolUseId;
+				const current = backgroundAgents.get(entry.id);
+				// An earlier run's notification must not finish a resumed run.
+				if (toolUseId && current && toolUseId !== current && agentCalls.get(toolUseId) === entry.id) continue;
+				backgroundAgents.delete(entry.id);
+			}
+		}
 	}
 
 	function trackTurn(msg) {
-		if (msg.type === "agent_start") {
-			turnActive = true;
-		} else if (msg.type === "tool_execution_start" && typeof msg.toolCallId === "string") {
+		trackSubagents(msg);
+		if (msg.type === "tool_execution_end" && msg.toolName === "Agent" && typeof msg.result?.details?.agentId === "string")
+			agentCalls.set(msg.toolCallId, msg.result.details.agentId);
+		if (msg.type === "agent_start") turnActive = true;
+		else if (msg.type === "tool_execution_start" && typeof msg.toolCallId === "string")
 			activeTools.set(msg.toolCallId, typeof msg.toolName === "string" ? msg.toolName : "");
-		} else if (msg.type === "tool_execution_end" && typeof msg.toolCallId === "string") {
+		else if (msg.type === "tool_execution_end" && typeof msg.toolCallId === "string")
 			activeTools.delete(msg.toolCallId);
-			seenToolEnds.add(msg.toolCallId);
-		} else if (msg.type === "message_end" && msg.message?.role === "custom") {
-			seenCustomMessages.add(customMessageKey(msg.message));
-		} else if (msg.type === "agent_settled" || (msg.type === "agent_end" && msg.willRetry !== true)) {
+		else if (msg.type === "message_end" && isSubagentMessage(msg.message))
+			deliveredNotifications.push(notificationKey(msg.message));
+		else if (msg.type === "agent_settled" || (msg.type === "agent_end" && msg.willRetry !== true)) {
 			turnActive = false;
 			activeTools.clear();
 		}
 	}
 
-	function closeAbandonedTools(reason) {
-		if (!activeTools.size) return;
+	function closeAbandonedTools() {
 		for (const [toolCallId, toolName] of activeTools) {
-			seenToolEnds.add(toolCallId);
 			writeFrame({
 				type: "tool_execution_end",
 				toolCallId,
 				toolName,
-				result: { content: [{ type: "text", text: reason }] },
+				result: "The terminal Pi closed before this tool call finished.",
 				isError: true,
 			});
 		}
 		activeTools.clear();
+		if (backgroundAgents.size) {
+			const [first, ...others] = [...backgroundAgents.keys()].map((id) => ({ id, status: "stopped" }));
+			writeFrame({
+				type: "message_end",
+				message: {
+					role: "custom",
+					customType: "subagent-notification",
+					content: "The terminal Pi closed before its background subagents finished.",
+					display: false,
+					details: { ...first, ...(others.length ? { others } : {}) },
+				},
+			});
+			backgroundAgents.clear();
+		}
 	}
 
-	/** Replay toolResult/custom_message entries appended to the JSONL while disconnected. */
-	function replayMissedCompletions(sessionFile) {
+	/** Replay missed completions on the active branch of the session JSONL. */
+	function replayMissedCompletions(sessionFile, leafId, queued = []) {
 		if (!sessionFile) return;
-		let fd;
+		let data;
 		try {
-			const size = fs.statSync(sessionFile).size;
-			if (size < lastSyncedOffset) lastSyncedOffset = size;
-			const toRead = size - lastSyncedOffset;
-			if (toRead <= 0) return;
-			fd = fs.openSync(sessionFile, "r");
-			const buffer = Buffer.alloc(toRead);
-			const bytesRead = fs.readSync(fd, buffer, 0, toRead, lastSyncedOffset);
-			if (bytesRead <= 0) return;
-			const slice = buffer.subarray(0, bytesRead);
-			const lastNewline = slice.lastIndexOf(10);
-			if (lastNewline < 0) return;
-			lastSyncedOffset += lastNewline + 1;
-			for (const line of slice.subarray(0, lastNewline).toString("utf8").split("\n")) {
-				const entry = parseJson(line);
-				if (!entry || typeof entry !== "object") continue;
-				if (entry.type === "message" && entry.message?.role === "toolResult") {
-					const message = entry.message;
-					const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : null;
-					if (!toolCallId || seenToolEnds.has(toolCallId)) continue;
-					seenToolEnds.add(toolCallId);
-					activeTools.delete(toolCallId);
-					writeFrame({
-						type: "tool_execution_end",
-						toolCallId,
-						toolName: typeof message.toolName === "string" ? message.toolName : "",
-						result: {
-							content: message.content ?? [],
-							...(message.details !== undefined ? { details: message.details } : {}),
-						},
-						isError: message.isError === true,
-					});
-				} else if (entry.type === "custom_message") {
-					const message = {
-						role: "custom",
-						customType: entry.customType,
-						content: entry.content,
-						display: entry.display,
-						...(entry.details !== undefined ? { details: entry.details } : {}),
-						...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
-					};
-					const key = customMessageKey(message);
-					if (seenCustomMessages.has(key)) continue;
-					seenCustomMessages.add(key);
-					writeFrame({ type: "message_end", message });
-				}
-			}
+			data = fs.readFileSync(sessionFile);
 		} catch {
-			// Missing or unreadable session file: nothing to replay.
-		} finally {
-			if (fd !== undefined) {
-				try { fs.closeSync(fd); } catch {}
+			return;
+		}
+		if (data.length < lastSyncedOffset) {
+			lastSyncedOffset = data.length;
+			return;
+		}
+		if (data.length === lastSyncedOffset) return;
+		const entries = [];
+		const byId = new Map();
+		let offset = 0;
+		let lastLeaf = null;
+		for (let newline; (newline = data.indexOf(10, offset)) >= 0; offset = newline + 1) {
+			const entry = parseJson(data.toString("utf8", offset, newline));
+			if (!entry || entry.type === "session") continue;
+			entries.push({ entry, fresh: offset >= lastSyncedOffset });
+			if (typeof entry.id === "string") {
+				byId.set(entry.id, entry);
+				lastLeaf = entry.id;
+			}
+		}
+		lastSyncedOffset = Math.max(lastSyncedOffset, offset);
+		const active = new Set();
+		for (let id = leafId === undefined ? lastLeaf : leafId; id != null && byId.has(id) && !active.has(id); id = byId.get(id).parentId)
+			active.add(id);
+
+		const queuedTools = new Set(queued.filter((msg) => msg?.type === "tool_execution_end").map((msg) => msg.toolCallId));
+		const replay = (frame) => {
+			trackSubagents(frame);
+			if (frame.type === "tool_execution_end") {
+				activeTools.delete(frame.toolCallId);
+				if (frame.toolName === "Agent" && typeof frame.result?.details?.agentId === "string")
+					agentCalls.set(frame.toolCallId, frame.result.details.agentId);
+			}
+			writeFrame(normalizePiEventForPaseo(frame));
+		};
+
+		for (const { entry, fresh } of entries) {
+			if (!fresh || processedEntries.has(entry.id)) continue;
+			if (typeof entry.id === "string") processedEntries.add(entry.id);
+			if (entry.type === "message" && entry.message?.role === "toolResult") {
+				const message = entry.message;
+				if (!active.has(entry.id) || !activeTools.has(message.toolCallId) || queuedTools.has(message.toolCallId)) continue;
+				replay({
+					type: "tool_execution_end",
+					toolCallId: message.toolCallId,
+					toolName: typeof message.toolName === "string" ? message.toolName : activeTools.get(message.toolCallId),
+					result: {
+						content: message.content ?? [],
+						...(message.details !== undefined ? { details: message.details } : {}),
+					},
+					isError: message.isError === true,
+				});
+			} else if (entry.type === "custom_message") {
+				const message = {
+					role: "custom",
+					customType: entry.customType,
+					content: entry.content ?? [],
+					display: entry.display,
+					...(entry.details !== undefined ? { details: entry.details } : {}),
+					...(entry.timestamp !== undefined ? { timestamp: new Date(entry.timestamp).getTime() } : {}),
+				};
+				if (!isSubagentMessage(message)) continue;
+				// Each live delivery accounts for one persisted entry, even when messages are identical.
+				const delivered = deliveredNotifications.indexOf(notificationKey(message));
+				if (delivered >= 0) {
+					deliveredNotifications.splice(delivered, 1);
+					continue;
+				}
+				if (active.has(entry.id)) replay({ type: "message_end", message });
 			}
 		}
 	}
@@ -306,45 +384,75 @@ export function createSessionHost(options) {
 		if (!reattached) {
 			turnActive = false;
 			activeTools.clear();
-			seenToolEnds.clear();
-			seenCustomMessages.clear();
+			backgroundAgents.clear();
+			agentCalls.clear();
+			processedEntries.clear();
+			deliveredNotifications = [];
 			lastSyncedOffset = sessionFileSize(sessionFile);
 		}
-		const state = { kind: "terminal", socket, sessionFile, since: Date.now(), refused: false };
+		const state = { kind: "terminal", socket, sessionFile, since: Date.now(), refused: false, queued: reattached ? [] : null };
 		backend = state;
+		const forward = (line, msg) => {
+			if (msg?.type === "response") pending.delete(msg.id);
+			if (msg) trackTurn(msg);
+			writeLine(line);
+		};
+		const release = (leafId) => {
+			const queued = state.queued;
+			if (!queued) return;
+			state.queued = null;
+			const messages = queued.map((item) => item.msg);
+			for (const msg of messages) {
+				if (msg?.type === "message_end" && isSubagentMessage(msg.message))
+					deliveredNotifications.push(notificationKey(msg.message));
+			}
+			replayMissedCompletions(sessionFile, leafId, messages);
+			for (const { line, msg } of queued) {
+				if (msg?.type === "message_end" && isSubagentMessage(msg.message)) {
+					trackSubagents(msg);
+					writeLine(line);
+				} else forward(line, msg);
+			}
+		};
 		lineReader(socket, (line, msg) => {
-			if (backend !== state) return;
+			if (backend !== state || state.refused) return;
 			if (msg?.type === "response" && msg.id == null && msg.command === "connect" && msg.success === false) {
 				// The terminal Pi still serves another controller, such as a shim Paseo is replacing.
 				state.refused = true;
+				state.queued = null;
 				return;
 			}
 			if (msg?.type === "response" && typeof msg.id === "string" && msg.id.startsWith(SHIM_ID_PREFIX)) {
+				if (!msg.success) {
+					// Accepted, but the terminal is reloading: keep the live stream moving.
+					release(undefined);
+					return;
+				}
+				release(msg.data && Object.hasOwn(msg.data, "leafId") ? msg.data.leafId : undefined);
 				// A turn that ended while the connection was down never sent its end to Paseo.
-				if (msg.success && turnActive && msg.data?.isStreaming === false) {
-					replayMissedCompletions(sessionFile);
+				if (turnActive && msg.data?.isStreaming === false) {
 					turnActive = false;
 					activeTools.clear();
 					writeFrame({ type: "agent_end", messages: [] });
 				}
 				return;
 			}
-			if (msg?.type === "response") pending.delete(msg.id);
-			if (msg) trackTurn(msg);
-			writeLine(line);
+			if (state.queued) state.queued.push({ line, msg });
+			else forward(line, msg);
 		});
 		let lost = false;
 		const onLost = () => {
 			if (lost) return;
 			lost = true;
-			if (backend === state) void terminalLost(state);
+			if (backend === state) {
+				// Events received before the connection dropped came from an accepted terminal.
+				if (state.queued?.length) release(undefined);
+				void terminalLost(state);
+			}
 		};
 		socket.on("close", onLost);
 		socket.on("error", onLost);
-		if (reattached) {
-			replayMissedCompletions(sessionFile);
-			if (turnActive) socket.write(jsonLine({ id: SHIM_ID_PREFIX + "reattach", type: "get_state" }));
-		}
+		if (reattached) socket.write(jsonLine({ id: SHIM_ID_PREFIX + "reattach", type: "get_state" }));
 		flushHeld();
 	}
 
@@ -392,7 +500,7 @@ export function createSessionHost(options) {
 		if (!resumeEnabled || liveTerminalOwner(sessionFile)) return tombstone(sessionFile, refused);
 		failPending("The terminal Pi closed before answering; Pi now continues this session in the background.");
 		replayMissedCompletions(sessionFile);
-		closeAbandonedTools("The terminal Pi closed before this tool call finished.");
+		closeAbandonedTools();
 		if (turnActive) writeFrame({ type: "agent_end", messages: [] });
 		turnActive = false;
 		const ref = sessionIdFromFile(sessionFile) ?? sessionFile;
@@ -424,7 +532,6 @@ export function createSessionHost(options) {
 		// Fails any in-flight turn: Paseo treats process_exit as a fatal runtime event.
 		writeFrame({ type: "process_exit", error: message });
 		pending.clear();
-		activeTools.clear();
 		backend = { kind: "tombstone", message };
 		flushHeld();
 	}

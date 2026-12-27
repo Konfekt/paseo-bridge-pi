@@ -36,7 +36,7 @@ import {
   sessionKey,
   writeAgentMapEntry,
 } from "../shim/runtime-registry.js";
-import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "../shim/protocol.js";
+import { FRAME_MARKER, SHIM_PROTOCOL_ENV, isSubagentMessage } from "../shim/protocol.js";
 import { createDebugLog } from "../shim/debug-log.js";
 import { jsonLine, lineReader } from "../shim/jsonl.js";
 import {
@@ -59,7 +59,7 @@ import {
 } from "./import-placement.js";
 import { BridgeTransport, retainBridgeForReload, takeBridgeAfterReload, discardRetainedBridge } from "./bridge-transport.js";
 import { isRuntimeReloadCommand, requireIdleReload, validateReloadPrompt } from "./reload-command.js";
-import { abortAndAcknowledge, isStoppedTurnCompletion, waitForSettlement } from "./abort-dispatch.js";
+import { abortAndAcknowledge, waitForSettlement } from "./abort-dispatch.js";
 import { resolvePaseoWsTarget } from "./paseo-endpoint.js";
 import { dispatchPaseoPrompt } from "./prompt-dispatch.js";
 import { remoteUserContent } from "./remote-user-content.js";
@@ -1363,7 +1363,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
           send(success(id, type));
           return;
         case "get_state":
-          send(success(id, type, buildState()));
+          send(success(id, type, id === "pi-paseo-shim:reattach"
+            ? { ...buildState(), leafId: latestCtx?.sessionManager.getLeafId() ?? null }
+            : buildState()));
           return;
         case "get_messages": {
           const sm = latestCtx?.sessionManager;
@@ -1842,11 +1844,11 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       const normalized = normalizePiEventForPaseo(event);
       const visible = turnVisibility.project(normalized as Record<string, any>);
       if (stoppedTurn) {
-        // Paseo has already ended this turn; suppress turn/assistant frames
-        // that would leak into or end the next one, while still forwarding tool
-        // and custom completion notices so subagents do not stay running.
+        // Paseo has already ended this turn; only late tool and subagent
+        // completions may still reach it without affecting the next turn.
         for (const frame of visible) {
-          if (isStoppedTurnCompletion(frame)) send(frame);
+          if (frame.type === "tool_execution_end"
+            || (frame.type === "message_end" && isSubagentMessage(frame.message))) send(frame);
         }
         if (eventName === "agent_settled") stoppedTurn.finish();
         await transport?.drained();

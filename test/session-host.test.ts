@@ -7,8 +7,9 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { handoffPathForSession, pipePathForSession, readRuntimeRecords, runtimeRegistryDirectory, writeRuntimeRecordFile } from "../shim/runtime-registry.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { handoffPathForSession, pipePathForSession, readRuntimeRecords, removeRuntimeRecordFile, runtimeRegistryDirectory, writeRuntimeRecordFile } from "../shim/runtime-registry.js";
+import { lineReader } from "../shim/jsonl.js";
 import { mergeCommands, terminalEndpoints, withSessionArg } from "../shim/session-host.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -281,8 +282,9 @@ test("a terminal Pi still serving the shim Paseo replaces is attached once it fr
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     f.send({ id: "after", type: "get_state" });
-    const [data] = await once(accepted[0], "data");
-    assert.equal(JSON.parse(String(data).split("\n")[0]).id, "after");
+    const peer = terminalPeer(accepted[0]);
+    await peer.request(msg => msg.id === "after");
+    await peer.accept(null);
     assert.equal(f.frames().some(frame => frame.type === "process_exit" || frame.command === "connect"), false);
   } finally {
     controller.close();
@@ -324,57 +326,184 @@ test("closing a terminal Pi ends abandoned foreground tool calls before agent_en
   }
 });
 
-test("reattaching to a terminal Pi replays missed toolResult and custom_message completions once", async () => {
+function terminalPeer(socket: net.Socket) {
+  const requests: any[] = [];
+  lineReader(socket, (_line: string, msg: any) => requests.push(msg));
+  const send = (...frames: any[]) => socket.write(frames.map(frame => JSON.stringify(frame) + "\n").join(""));
+  const request = async (predicate: (msg: any) => boolean) => {
+    const deadline = Date.now() + 6000;
+    for (;;) {
+      const found = requests.find(predicate);
+      if (found) return found;
+      assert(Date.now() < deadline, "terminal did not receive request: " + JSON.stringify(requests));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  const accept = async (leafId: string | null, isStreaming = false) => {
+    const probe = await request(msg => msg.id === "pi-paseo-shim:reattach");
+    send({ type: "response", id: probe.id, command: "get_state", success: true, data: { isStreaming, leafId } });
+  };
+  return { send, request, accept };
+}
+
+test("closing a terminal Pi stops its remaining background subagents in Paseo", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-session-host-background-"));
+  const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
+  const controller = await liveTerminal(root, sessionFile);
+  const f = await startShim(["--session", sessionFile], {}, root);
+  try {
+    const [terminal] = await once(controller, "connection") as [net.Socket];
+    const peer = terminalPeer(terminal);
+    const args = { subagent_type: "Explore", prompt: "Look around" };
+    const ids = ["done", "collected", "running", "steered"];
+    peer.send({ type: "agent_start" });
+    for (const id of ids) {
+      peer.send(
+        { type: "tool_execution_start", toolCallId: "call-" + id, toolName: "Agent", args },
+        { type: "tool_execution_end", toolCallId: "call-" + id, toolName: "Agent", isError: false,
+          result: { content: [], details: { agentId: id, status: "running" } } },
+      );
+    }
+    peer.send(
+      { type: "message_end", message: { role: "custom", customType: "subagent-notification", content: "done", display: true,
+        details: { id: "done", status: "completed" } } },
+      { type: "tool_execution_start", toolCallId: "collect", toolName: "get_subagent_result", args: { agent_id: "collected" } },
+      { type: "tool_execution_end", toolCallId: "collect", toolName: "get_subagent_result", isError: false,
+        result: { content: [], details: { agentId: "collected", status: "completed" } } },
+      { type: "tool_execution_start", toolCallId: "steer", toolName: "steer_subagent", args: { agent_id: "steered" } },
+      { type: "tool_execution_end", toolCallId: "steer", toolName: "steer_subagent", isError: false,
+        result: { content: [], details: { agentId: "steered", status: "running" } } },
+      { type: "agent_end", messages: [] },
+    );
+    await f.waitFor(frame => frame.type === "agent_end", "turn ended");
+    inRoot(root, () => removeRuntimeRecordFile(sessionFile, process.pid, runtimeRegistryDirectory()));
+    controller.close();
+    terminal.destroy();
+
+    const closed = await f.waitFor(frame => frame.type === "message_end" && frame.message?.details?.status === "stopped", "background subagents stopped");
+    assert.equal(closed.message.customType, "subagent-notification");
+    assert.deepEqual(closed.message.details, { id: "running", status: "stopped", others: [{ id: "steered", status: "stopped" }] });
+
+    const provider = process.env.BRIDGE_STOCK_PASEO_PI_PROVIDER;
+    if (provider) {
+      await import(pathToFileURL(provider).href);
+      const { tintinwebPiSubagents } = await import(pathToFileURL(join(dirname(provider), "extensions/tintinweb-pi-subagents/index.js")).href);
+      const adapter = tintinwebPiSubagents.createSession();
+      const states = new Map<string, string>();
+      for (const frame of f.frames()) {
+        let mapped: any;
+        if (frame.type === "tool_execution_start" || frame.type === "tool_execution_end") {
+          const start = f.frames().find(other => other.type === "tool_execution_start" && other.toolCallId === frame.toolCallId);
+          mapped = adapter.mapToolCall({
+            callId: frame.toolCallId, toolName: frame.toolName, args: start?.args,
+            status: frame.type === "tool_execution_start" ? "running" : frame.isError ? "failed" : "completed",
+            result: frame.result,
+          });
+        } else if (frame.type === "message_end" && frame.message?.role === "custom") {
+          mapped = adapter.mapCustomMessage(frame.message);
+        }
+        for (const subagent of mapped?.subagents ?? []) states.set(subagent.id, subagent.status);
+      }
+      assert.deepEqual(Object.fromEntries(states), {
+        "call-done": "completed", "call-collected": "completed",
+        "call-running": "canceled", "call-steered": "canceled",
+      });
+    }
+  } finally {
+    controller.close();
+    await f.close();
+  }
+});
+
+test("reattaching replays only missed subagent and tool completions on the active branch after acceptance", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-session-host-replay-"));
   const sessionFile = join(root, "2026_0123456789abcdef0123.jsonl");
   fs.writeFileSync(sessionFile, JSON.stringify({ type: "session", id: "0123456789abcdef0123" }) + "\n");
+  let parent: string | null = null;
+  const append = (id: string, entry: Record<string, unknown>, parentId: string | null = parent) => {
+    fs.appendFileSync(sessionFile, JSON.stringify({ id, parentId, timestamp: new Date().toISOString(), ...entry }) + "\n");
+    parent = id;
+  };
+  const notice = (id: string, status = "completed") => ({
+    customType: "subagent-notification", content: "Background task completed", display: true, details: { id, status },
+  });
+  append("root", { type: "message", message: { role: "user", content: "start" } });
+
   const controller = await liveTerminal(root, sessionFile);
   const f = await startShim(["--session", sessionFile], {}, root);
   try {
     const [first] = await once(controller, "connection") as [net.Socket];
-    const seenNotice = { role: "custom", customType: "subagent-notify", content: "already seen", display: true, details: { id: "seen-1" } };
-    first.write(
-      JSON.stringify({ type: "tool_execution_end", toolCallId: "tc-seen", toolName: "subagent", result: { content: [] }, isError: false }) + "\n" +
-      JSON.stringify({ type: "message_end", message: seenNotice }) + "\n",
+    const one = terminalPeer(first);
+    const identical = notice("same");
+    one.send(
+      { type: "tool_execution_start", toolCallId: "tc-seen", toolName: "bash" },
+      { type: "tool_execution_start", toolCallId: "tc-missed", toolName: "bash" },
+      { type: "tool_execution_start", toolCallId: "tc-abandoned", toolName: "bash" },
+      { type: "tool_execution_end", toolCallId: "tc-seen", toolName: "bash", result: { content: [] }, isError: false },
+      { type: "message_end", message: { role: "custom", ...identical } },
     );
-    await f.waitFor(frame => frame.type === "message_end" && frame.message?.details?.id === "seen-1", "live custom notice");
+    await f.waitFor(frame => frame.type === "message_end", "live custom notice");
+    append("e1", { type: "message", message: { role: "toolResult", toolCallId: "tc-seen", toolName: "bash", content: [] } });
+    append("e2", { type: "custom_message", ...identical });
+    append("abandoned", { type: "custom_message", ...notice("abandoned") });
+    append("abandoned-tool", { type: "message", message: { role: "toolResult", toolCallId: "tc-abandoned", toolName: "bash", content: [] } });
+    append("e3", { type: "custom_message", ...identical }, "e2");
+    append("goal", { type: "custom_message", customType: "goal", content: "goal updated", display: true });
+    append("e4", { type: "message", message: { role: "toolResult", toolCallId: "tc-missed", toolName: "bash",
+      content: [{ type: "text", text: "failed" }], isError: true } });
+    append("unobserved", { type: "message", message: { role: "toolResult", toolCallId: "tc-unobserved", toolName: "bash", content: [] } });
+    append("e5", { type: "custom_message", customType: "subagent-notify", content: "another adapter", display: true, details: { id: "other" } });
+    // The user navigated back to e5; the later persisted entry belongs to an abandoned branch.
+    append("later-abandoned", { type: "custom_message", ...notice("later-abandoned") });
 
-    const reconnected = once(controller, "connection");
+    let refuse = true;
+    controller.on("connection", socket => {
+      if (!refuse) return;
+      refuse = false;
+      socket.write(JSON.stringify({ type: "response", id: null, command: "connect", success: false, error: "another controller" }) + "\n");
+      setTimeout(() => socket.destroy(), 150);
+    });
+    const refusedConnection = once(controller, "connection");
     first.destroy();
-    // While disconnected, Pi persists both the already-forwarded entries and two new completions.
-    fs.appendFileSync(
-      sessionFile,
-      JSON.stringify({ type: "message", id: "e1", message: { role: "toolResult", toolCallId: "tc-seen", toolName: "subagent", content: [], isError: false } }) + "\n" +
-      JSON.stringify({ type: "custom_message", id: "e2", customType: "subagent-notify", content: "already seen", display: true, details: { id: "seen-1" } }) + "\n" +
-      JSON.stringify({ type: "message", id: "e3", message: { role: "toolResult", toolCallId: "tc-missed", toolName: "subagent", content: [{ type: "text", text: "done" }], details: { mode: "single", results: [{ agent: "code-fixer", exitCode: 0 }] }, isError: false } }) + "\n" +
-      JSON.stringify({ type: "custom_message", id: "e4", customType: "subagent-notify", content: "Background task completed", display: true, details: { id: "missed-1", status: "completed" } }) + "\n",
-    );
+    const [refused] = await refusedConnection as [net.Socket];
+    const acceptedConnection = once(controller, "connection");
+    await once(refused, "close");
+    const replayed = () => f.frames().filter(frame =>
+      (frame.type === "message_end" && frame.message?.role === "custom") || frame.type === "tool_execution_end");
+    assert.equal(replayed().length, 2, "a refused reconnect replays nothing");
 
-    const [second] = await reconnected as [net.Socket];
-    const missedTool = await f.waitFor(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-missed", "missed toolResult replayed");
-    assert.equal(missedTool.toolName, "subagent");
-    assert.equal(missedTool.isError, false);
-    assert.deepEqual(missedTool.result.details, { mode: "single", results: [{ agent: "code-fixer", exitCode: 0 }] });
+    const [second] = await acceptedConnection as [net.Socket];
+    const two = terminalPeer(second);
+    await two.request(msg => msg.id === "pi-paseo-shim:reattach");
+    assert.equal(replayed().length, 2, "replay waits for the terminal to accept");
+    const newer = { type: "message_end", message: { role: "custom", ...notice("same", "running"), customType: "subagent-update" } };
+    two.send(newer);
+    await two.accept("e5");
+    await f.waitFor(frame => frame.type === "message_end" && frame.message?.customType === "subagent-update", "newer live update");
 
-    const missedNotice = await f.waitFor(frame => frame.type === "message_end" && frame.message?.details?.id === "missed-1", "missed custom_message replayed");
-    assert.equal(missedNotice.message.role, "custom");
-    assert.equal(missedNotice.message.customType, "subagent-notify");
+    const frames = replayed();
+    assert.deepEqual(frames.filter(frame => frame.type === "message_end").map(frame => [frame.message.customType, frame.message.details.id, frame.message.details.status]), [
+      ["subagent-notification", "same", "completed"],
+      ["subagent-notification", "same", "completed"],
+      ["subagent-notify", "other", undefined],
+      ["subagent-update", "same", "running"],
+    ]);
+    assert.deepEqual(frames.filter(frame => frame.type === "tool_execution_end").map(frame => frame.toolCallId), ["tc-seen", "tc-missed"]);
+    const missed = frames.find(frame => frame.toolCallId === "tc-missed");
+    assert.equal(missed.isError, true);
+    assert.equal(missed.result, "failed");
 
-    // Reattaching a second time must not replay any of the completions again.
+    // Reattaching a second time must not replay any completion again.
     const reconnectedAgain = once(controller, "connection");
     second.destroy();
     const [third] = await reconnectedAgain as [net.Socket];
+    const three = terminalPeer(third);
+    await three.accept("e5");
     f.send({ id: "ping", type: "get_state" });
-    const [probe] = await once(third, "data");
-    const req = JSON.parse(String(probe).split("\n")[0]);
-    third.write(JSON.stringify({ type: "response", id: req.id, command: "get_state", success: true, data: {} }) + "\n");
+    await three.request(msg => msg.id === "ping");
+    three.send({ type: "response", id: "ping", command: "get_state", success: true, data: {} });
     await f.waitFor(frame => frame.id === "ping", "third connection healthy");
-
-    const frames = f.frames();
-    assert.equal(frames.filter(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-seen").length, 1);
-    assert.equal(frames.filter(frame => frame.type === "tool_execution_end" && frame.toolCallId === "tc-missed").length, 1);
-    assert.equal(frames.filter(frame => frame.type === "message_end" && frame.message?.details?.id === "seen-1").length, 1);
-    assert.equal(frames.filter(frame => frame.type === "message_end" && frame.message?.details?.id === "missed-1").length, 1);
+    assert.equal(replayed().length, frames.length);
   } finally {
     controller.close();
     await f.close();
