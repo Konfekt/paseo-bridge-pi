@@ -36,7 +36,7 @@ import {
   sessionKey,
   writeAgentMapEntry,
 } from "../shim/runtime-registry.js";
-import { FRAME_MARKER, SHIM_PROTOCOL_ENV } from "../shim/protocol.js";
+import { FRAME_MARKER, SHIM_PROTOCOL_ENV, isSubagentMessage } from "../shim/protocol.js";
 import { createDebugLog } from "../shim/debug-log.js";
 import { jsonLine, lineReader } from "../shim/jsonl.js";
 import {
@@ -1363,7 +1363,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
           send(success(id, type));
           return;
         case "get_state":
-          send(success(id, type, buildState()));
+          send(success(id, type, id === "pi-paseo-shim:reattach"
+            ? { ...buildState(), leafId: latestCtx?.sessionManager.getLeafId() ?? null }
+            : buildState()));
           return;
         case "get_messages": {
           const sm = latestCtx?.sessionManager;
@@ -1842,8 +1844,14 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       const normalized = normalizePiEventForPaseo(event);
       const visible = turnVisibility.project(normalized as Record<string, any>);
       if (stoppedTurn) {
-        // Paseo has already ended this turn; its late events would end the next one.
+        // Paseo has already ended this turn; only late tool and subagent
+        // completions may still reach it without affecting the next turn.
+        for (const frame of visible) {
+          if (frame.type === "tool_execution_end"
+            || (frame.type === "message_end" && isSubagentMessage(frame.message))) send(frame);
+        }
         if (eventName === "agent_settled") stoppedTurn.finish();
+        await transport?.drained();
         return;
       }
       for (const frame of visible) send(frame);
