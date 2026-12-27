@@ -84,6 +84,7 @@ async function stockPaseo(t: TestContext, options: { password?: string; selectHo
   // The CLI supervisor publishes the listener in the pid lock in production.
   const publishListener = () => writeFile(path.join(paseoHome, "paseo.pid"), JSON.stringify({
     pid: process.pid, startedAt: new Date().toISOString(), hostname: hostname(), uid: process.getuid?.() ?? 0, listen: target,
+    ...(daemon.getOwnerEndpoint?.() ? { ownerEndpoint: daemon.getOwnerEndpoint() } : {}),
   }));
   await daemon.start();
   const port = daemon.getListenTarget().port;

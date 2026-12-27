@@ -37,6 +37,25 @@ test("without PASEO_HOST the bridge dials the local daemon's published listener"
   });
 });
 
+test("Paseo 0.22 owner endpoints replace the local listener, also when PASEO_HOST names it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-endpoint-"));
+  fs.writeFileSync(
+    path.join(dir, "paseo.pid"),
+    JSON.stringify({ pid: 1, listen: "127.0.0.1:7788", ownerEndpoint: "/run/user/1/paseo/owner.sock" }),
+  );
+  assert.deepEqual(resolvePaseoWsTarget({ PASEO_HOME: dir }), {
+    url: "ws://localhost/ws",
+    socketPath: "/run/user/1/paseo/owner.sock",
+  });
+  assert.deepEqual(resolvePaseoWsTarget({ PASEO_HOME: dir, PASEO_HOST: "localhost:7788" }), {
+    url: "ws://localhost/ws",
+    socketPath: "/run/user/1/paseo/owner.sock",
+  });
+  assert.deepEqual(resolvePaseoWsTarget({ PASEO_HOME: dir, PASEO_HOST: "127.0.0.1:9000" }), {
+    url: "ws://127.0.0.1:9000/ws",
+  });
+});
+
 test("without a published listener the default endpoint is used", () => {
   assert.deepEqual(resolvePaseoWsTarget({ PASEO_HOME: home(undefined) }), { url: "ws://127.0.0.1:6767/ws" });
 });

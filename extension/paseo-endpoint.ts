@@ -32,12 +32,24 @@ function sameLocalEndpoint(a: string, b: string): boolean {
   return key(a) === key(b);
 }
 
-function readListen(home: string): string | undefined {
+/** Whether `PASEO_HOST` names the listener the local daemon published. */
+function sameDaemon(host: string, listen: string): boolean {
+  const socket = localSocketPath(host);
+  if (socket) return socket === localSocketPath(listen);
+  const endpoint = tcpEndpoint(host);
+  const listenEndpoint = tcpEndpoint(listen);
+  return !!endpoint && !!listenEndpoint && sameLocalEndpoint(dialable(endpoint), listenEndpoint);
+}
+
+function readLock(home: string): { listen?: string; ownerEndpoint?: string } {
   try {
     const lock = JSON.parse(fs.readFileSync(path.join(home, "paseo.pid"), "utf8"));
-    return typeof lock?.listen === "string" ? lock.listen : undefined;
+    return {
+      ...(typeof lock?.listen === "string" ? { listen: lock.listen } : {}),
+      ...(typeof lock?.ownerEndpoint === "string" && lock.ownerEndpoint ? { ownerEndpoint: lock.ownerEndpoint } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -60,15 +72,20 @@ interface PaseoWsTarget {
 
 /**
  * Where the bridge opens its WebSocket: `PASEO_HOST` for TCP or local sockets,
- * else the address the local daemon published in `$PASEO_HOME/paseo.pid`,
+ * else the owner endpoint (Paseo 0.22 and newer) or the address the local daemon
+ * published in `$PASEO_HOME/paseo.pid`,
  * else Paseo's default. Undefined when only the CLI can reach the daemon
  * (relay/pairing URLs or SSH).
  */
 export function resolvePaseoWsTarget(env: NodeJS.ProcessEnv = process.env): PaseoWsTarget | undefined {
   const home = resolvePaseoHome(env);
-  const listen = readListen(home);
+  const { listen, ownerEndpoint } = readLock(home);
   const listenEndpoint = listen === undefined ? undefined : tcpEndpoint(listen);
   const host = env.PASEO_HOST?.trim();
+  if (ownerEndpoint && (!host || (listen !== undefined && sameDaemon(host, listen)))) {
+    const ownerSocket = localSocketPath(ownerEndpoint);
+    if (ownerSocket) return { url: "ws://localhost/ws", socketPath: ownerSocket };
+  }
   const socketPath = localSocketPath(host || listen || "");
   if (socketPath) {
     const local = listen !== undefined && socketPath === localSocketPath(listen);

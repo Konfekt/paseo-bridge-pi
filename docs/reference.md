@@ -88,6 +88,33 @@ Notes:
 - Every other built-in (`/settings`, `/tree`, `/fork`, `/reload`, `/login`, `/quit` and others) is refused with "`/<name>` is a Pi terminal command and is not available from Paseo", plus the alternative where there is one. The bridge reads the list from the installed Pi, so built-ins that later Pi releases add are refused too.
 - Notifications that extensions show with `ctx.ui.notify` also appear in Paseo while it is attached; set `PI_PASEO_BRIDGE_NOTIFICATIONS=0` to keep them in the terminal only. Status-bar entries and widgets stay in the terminal, as Paseo has no place for them.
 
+## Optional extension commands
+
+When one of these extensions is loaded, Paseo offers the text commands below in both terminal sessions and chats started in Paseo. The same commands entered in Pi's terminal keep the extension's own behavior. None of these extensions is a dependency of the bridge.
+
+| Extension | Commands from Paseo |
+| --- | --- |
+| `@narumitw/pi-btw` | `/btw <question>` starts a side conversation; `/btw --continue <question>` follows up; `/btw` shows it; `/btw --clear` discards it. |
+| `@narumitw/pi-goal` | `/goal` shows the goal's status. `/goal status`, `pause`, `resume`, `clear`, `stop`, `edit <goal>` and `[--tokens N] <goal>` run the extension's own subcommands. |
+| `pi-context-view` | `/context [usage]` and `/context injections` show the extension's view as text. `/context config` opens its settings. |
+| `pi-schedule-prompt` | `/schedule-prompt [list]` lists this session's and shared jobs; `add`, `enable <id>`, `disable <id>`, `remove <id>` and `cleanup` manage them; `settings` opens the settings. |
+| `@tintinweb/pi-subagents` | `/agents [list]` lists subagents and workflows; `show <id>`, `run <type> <prompt>`, `steer <id> <message>` and `stop <id>` control them; `types` lists agent types; `menu` opens the extension's menu. |
+
+With pi-btw, side questions use the `model` and `thinkingLevel` in its `pi-btw.json` when set. The side conversation is kept in memory only and never interrupts the main turn.
+
+While Pi is working, `/context` returns a summary of the current session instead of waiting for the extension's view.
+
+Examples for scheduled prompts:
+
+```text
+/schedule-prompt add once +10m Check the build
+/schedule-prompt add interval 30m Summarize progress
+/schedule-prompt add idle 5m Suggest the next step
+/schedule-prompt add cron "0 0 9 * * *" Write a morning summary
+```
+
+`/schedule-prompt cleanup` removes disabled jobs belonging to this session or shared by all sessions.
+
 ## Remote questions
 
 Ordinary Pi RPC and terminal attachment have different UI boundaries:
@@ -154,7 +181,7 @@ Local TCP and socket connections import, inspect and reattach through Paseo's We
 | `PASEO_CLI` | Select the Paseo CLI executable. |
 | `PASEO_HOME` | Select the local daemon's home, as for Paseo itself. Registration writes `$PASEO_HOME/config.json`. |
 | `PASEO_HOST` | Select the daemon for import. TCP `host:port`, `unix://` paths, and local sockets/pipes get direct WebSocket state sync and a session workspace. Relay and SSH targets import through the CLI into the folder workspace. |
-| `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge with its local credential. |
+| `PASEO_PASSWORD` / `PASEO_PASSWORD_FILE` | Supply the password for a protected daemon that is not the local one. The local daemon admits the bridge through its owner endpoint or local credential. |
 | `PI_REAL_BIN` | Select the Pi executable, or its `cli.js`, when the daemon's `PATH` does not include `pi`, for example a service install. |
 | `PI_PASEO_BRIDGE_SHELL_ENV=1` | Fallback: start Pi from Paseo with the login shell's variables added to the daemon's environment (see [Environment of Pi started from Paseo](#environment-of-pi-started-from-paseo)). Off by default. |
 
@@ -170,7 +197,7 @@ As a fallback, set `PI_PASEO_BRIDGE_SHELL_ENV=1` in the daemon's environment. Th
 
 ### Daemon selection and remote hosts
 
-Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. A password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file. If the daemon refuses it, the bridge connects again with `PASEO_PASSWORD`, or without a password for an unprotected daemon.
+Without `PASEO_HOST`, the bridge connects to the address the local daemon publishes in `$PASEO_HOME/paseo.pid`, as Paseo's CLI does, so a non-default port or listen address needs no extra setting. It falls back to `127.0.0.1:6767` when no daemon has published an address. When the pid file names an owner endpoint (a private Unix socket or named pipe), the bridge connects there instead, also when `PASEO_HOST` names the same daemon; the daemon admits it without a password. Otherwise a password-protected local daemon admits the bridge with `$PASEO_HOME/local-credential`, so `PASEO_PASSWORD` is not needed. The credential is sent only to the address in that pid file. If the daemon refuses it, the bridge connects again with `PASEO_PASSWORD`, or without a password for an unprotected daemon.
 
 Pi and the daemon importing its sessions must run on the same machine under the same user: Paseo reads the session file by path, and the daemon's shim attaches to the Pi terminal through a local socket recorded under `~/.pi/paseo-bridge`. Pointing `PASEO_HOST` at a daemon on another machine cannot import a session. To use Pi on another machine, install Paseo and the bridge there and add that daemon as a host in the Paseo app, for example with `paseo host add` or by pairing the app with it; its sessions then appear under that host.
 
@@ -184,8 +211,8 @@ The bridge does not enforce a Pi or Paseo runtime version. It uses public interf
 
 | Component | Minimum | Latest reviewed/tested target |
 | --- | --- | --- |
-| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.10.0 |
-| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.21.1 |
+| Pi (`@earendil-works/pi-coding-agent`) | 1.0.0 | 1.12.0 |
+| Paseo (`@getpaseo/server`, `@getpaseo/cli`) | 0.13.0 | 0.22.4 |
 
 ### Checking a new release
 

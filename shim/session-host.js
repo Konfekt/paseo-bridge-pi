@@ -676,6 +676,8 @@ export function createSessionHost(options) {
 			case "commands":
 				state.commands = Array.isArray(frame.commands) ? frame.commands : [];
 				state.capabilities = frame.capabilities ?? {};
+				state.intercept = Array.isArray(frame.intercept) ? frame.intercept : [];
+				state.descriptions = frame.descriptions && typeof frame.descriptions === "object" ? frame.descriptions : {};
 				return;
 			case "output":
 				if (typeof frame.text === "string" && frame.text.trim()) writeFrame({ type: "command_output", text: frame.text });
@@ -737,6 +739,18 @@ export function createSessionHost(options) {
 			void inject(state, { type: "prompt", message: "/paseo-bridge headless-cancel" });
 		}
 		if (msg?.type === "prompt" && msg.id != null && typeof msg.message === "string") state.prompts.set(msg.id, msg.message);
+		if (msg?.type === "prompt" && typeof msg.message === "string" && state.intercept?.length) {
+			// Pi executes extension commands before its input handlers run.
+			const match = /^\/([^\s/]+)(?:\s|$)/.exec(msg.message.trim());
+			if (match && state.intercept.includes(match[1])) {
+				const images = Array.isArray(msg.images) && msg.images.length > 0;
+				const payload = Buffer.from(JSON.stringify({ message: msg.message, images }), "utf8").toString("base64url");
+				const redirected = { ...msg, message: "/paseo-bridge headless-command " + payload };
+				delete redirected.images;
+				state.child.stdin.write(jsonLine(redirected));
+				return;
+			}
+		}
 		state.child.stdin.write(`${line}\n`);
 	}
 
@@ -764,7 +778,11 @@ export function createSessionHost(options) {
 		pending.delete(msg.id);
 		let reply = msg;
 		if (msg.command === "get_commands" && msg.success && state.commands.length) {
-			reply = { ...msg, data: { ...msg.data, commands: mergeCommands(msg.data?.commands, state.commands) } };
+			const merged = mergeCommands(msg.data?.commands, state.commands);
+			const descriptions = state.descriptions ?? {};
+			const commands = merged.map((command) => Object.hasOwn(descriptions, command?.name)
+				? { ...command, description: descriptions[command.name] } : command);
+			reply = { ...msg, data: { ...msg.data, commands } };
 		} else if (msg.command === "get_state" && msg.success && msg.data) {
 			if (state.autoCompaction === false) reply = { ...msg, data: { ...msg.data, autoCompactionEnabled: false } };
 			if (typeof msg.data.sessionFile === "string") adoptSessionFile(state, msg.data.sessionFile);
