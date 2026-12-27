@@ -57,7 +57,7 @@ test("Pi's built-ins answer in a Paseo chat that Pi runs in the background", { t
     assert(!output.includes("PI_PASEO_BRIDGE_FRAME"), "bridge frames never reach Paseo");
   } finally {
     child.kill("SIGKILL");
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -114,6 +114,6 @@ test("/btw sent during a running turn answers beside it and does not cancel the 
     assert.doesNotMatch(log, /HOLD_ABORTED/, "the running turn was not cancelled");
   } finally {
     child.kill("SIGKILL");
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

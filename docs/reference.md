@@ -88,6 +88,33 @@ Notes:
 - Every other built-in (`/settings`, `/tree`, `/fork`, `/reload`, `/login`, `/quit` and others) is refused with "`/<name>` is a Pi terminal command and is not available from Paseo", plus the alternative where there is one. The bridge reads the list from the installed Pi, so built-ins that later Pi releases add are refused too.
 - Notifications that extensions show with `ctx.ui.notify` also appear in Paseo while it is attached; set `PI_PASEO_BRIDGE_NOTIFICATIONS=0` to keep them in the terminal only. Status-bar entries and widgets stay in the terminal, as Paseo has no place for them.
 
+## Optional extension commands
+
+When one of these extensions is loaded, Paseo offers the text commands below in both terminal sessions and chats started in Paseo. The same commands entered in Pi's terminal keep the extension's own behavior. None of these extensions is a dependency of the bridge.
+
+| Extension | Commands from Paseo |
+| --- | --- |
+| `@narumitw/pi-btw` | `/btw <question>` starts a side conversation; `/btw --continue <question>` follows up; `/btw` shows it; `/btw --clear` discards it. |
+| `@narumitw/pi-goal` | `/goal` shows the goal's status. `/goal status`, `pause`, `resume`, `clear`, `stop`, `edit <goal>` and `[--tokens N] <goal>` run the extension's own subcommands. |
+| `pi-context-view` | `/context [usage]` and `/context injections` show the extension's view as text. `/context config` opens its settings. |
+| `pi-schedule-prompt` | `/schedule-prompt [list]` lists this session's and shared jobs; `add`, `enable <id>`, `disable <id>`, `remove <id>` and `cleanup` manage them; `settings` opens the settings. |
+| `@tintinweb/pi-subagents` | `/agents [list]` lists subagents and workflows; `show <id>`, `run <type> <prompt>`, `steer <id> <message>` and `stop <id>` control them; `types` lists agent types; `menu` opens the extension's menu. |
+
+With pi-btw, side questions use the `model` and `thinkingLevel` in its `pi-btw.json` when set. The side conversation is kept in memory only and never interrupts the main turn.
+
+While Pi is working, `/context` returns a summary of the current session instead of waiting for the extension's view.
+
+Examples for scheduled prompts:
+
+```text
+/schedule-prompt add once +10m Check the build
+/schedule-prompt add interval 30m Summarize progress
+/schedule-prompt add idle 5m Suggest the next step
+/schedule-prompt add cron "0 0 9 * * *" Write a morning summary
+```
+
+`/schedule-prompt cleanup` removes disabled jobs belonging to this session or shared by all sessions.
+
 ## Remote questions
 
 Ordinary Pi RPC and terminal attachment have different UI boundaries:

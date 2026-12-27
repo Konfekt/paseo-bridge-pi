@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import {
   buildSessionProjection,
+  getAgentDir,
   SessionManager,
   type ExtensionAPI,
   type ExtensionCommandContext,
@@ -76,6 +77,12 @@ import {
   sideQuestionContext, sideQuestionPrompt, THINKING_LEVELS,
 } from "./paseo-commands.js";
 import { compactWithResult } from "./compaction-command.js";
+import {
+  btwPreferences, createExtensionCommands, describeExtensionCommands, extensionCommandDescriptions,
+  formatSideHistory, headlessExtensionCommands, loadedExtension, routeExtensionCommand, sideFollowUpContext,
+  type SideExchange,
+} from "./extension-commands.js";
+import { parseSlashInvocation } from "./builtin-commands.js";
 import { projectedUserCaptures, readTextContent } from "./session-projection.js";
 import { createPaseoWsConnection, withHelloFallback } from "./paseo-ws.js";
 import { applyRemoteModel } from "./model-sync.js";
@@ -249,6 +256,10 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
   let stoppedTurn: { done: Promise<void>; finish(): void } | null = null;
   // A side question asked in a Paseo chat that Pi runs in the background.
   let headlessSideQuestion: AbortController | null = null;
+  // pi-btw's side conversation, kept in memory only, like the extension's own threads.
+  let sideHistory: SideExchange[] = [];
+  let sideGeneration = 0;
+  const extensionCommands = createExtensionCommands(pi as any);
   // Taking a session over from a Pi that Paseo runs in the background. Until it
   // is released, this terminal must not write the session.
   let takeover: { file: string; socket: net.Socket; released: boolean } | null = null;
@@ -754,10 +765,16 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
    * prompt_result, so a slow answer does not hit Paseo's RPC timeout.
    */
   async function askSideQuestion(ctx: ExtensionContext, question: string, cmd: any, reply: (frame: unknown) => void): Promise<void> {
+    const history = sideHistoryCommand(question);
+    if (history !== undefined) {
+      reply({ type: "command_output", text: history });
+      reply(success(cmd.id, "prompt", { agentInvoked: false }));
+      return;
+    }
     if (!question) throw new Error("Usage: /btw <question>");
     if (sideQuestion) throw new Error("A side question is already running. Wait for its answer or press Stop.");
-    const model = ctx.model;
-    if (!model) throw new Error("No model is selected.");
+    const request = prepareSideQuestion(ctx, question);
+    const model = request.model;
     const controller = new AbortController();
     const current = { controller, requestId: cmd.id };
     sideQuestion = current;
@@ -768,27 +785,74 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       if (owner && owner === transport && owner.connected && owner.connectionEpoch === epoch) owner.send(frame);
     };
     reply(success(cmd.id, "prompt", { agentInvoked: true }));
-    const result = await answerSideQuestion(ctx, model, question, controller.signal);
+    const result = await answerSideQuestion(ctx, model, question, controller.signal, request);
     if (sideQuestion === current) sideQuestion = null;
     if ("text" in result) later({ type: "command_output", text: result.text });
     else later(notifyFrame(result.error, "error"));
     later({ type: "prompt_result", id: cmd.id, agentInvoked: false });
   }
 
+  function sideHistoryCommand(question: string): string | undefined {
+    if (!loadedExtension(pi.getCommands(), "btw")) return undefined;
+    if (!question) return formatSideHistory(sideHistory);
+    if (question === "--clear") {
+      if (sideQuestion || headlessSideQuestion) throw new Error("A side question is already running. Wait for its answer or press Stop.");
+      sideHistory = [];
+      return "Side conversation cleared.";
+    }
+    return undefined;
+  }
+
+  type SideRequest = {
+    model: NonNullable<ExtensionContext["model"]>;
+    question: string;
+    level: string | undefined;
+    previous: SideExchange[];
+    remember: boolean;
+    generation: number;
+    warning?: string;
+  };
+
+  function prepareSideQuestion(ctx: ExtensionContext, question: string): SideRequest {
+    const remember = loadedExtension(pi.getCommands(), "btw");
+    let model = ctx.model;
+    let level: string | undefined = pi.getThinkingLevel();
+    let warning: string | undefined;
+    let previous: SideExchange[] = [];
+    if (remember) {
+      const follow = /^--continue(?:\s+([\s\S]*))?$/.exec(question);
+      if (follow) {
+        question = (follow[1] ?? "").trim();
+        if (!question) throw new Error("Usage: /btw --continue <question>");
+        if (!sideHistory.length) throw new Error("No side conversation to continue. Start one with /btw <question>.");
+        previous = [...sideHistory];
+      }
+      const preferences = btwPreferences(ctx, getAgentDir(), level);
+      model = preferences.model;
+      level = preferences.level;
+      warning = preferences.warning;
+    }
+    if (!model) throw new Error("No model is selected.");
+    return { model, question, level, previous, remember, generation: sideGeneration, warning };
+  }
+
   /** The side question's answer, never added to Pi's session. */
   async function answerSideQuestion(ctx: ExtensionContext, model: NonNullable<ExtensionContext["model"]>, question: string, signal: AbortSignal,
+    request?: SideRequest,
   ): Promise<{ text: string } | { error: string }> {
     const finish = (text: string | undefined, error?: string) => text !== undefined ? { text } : { error: error ?? "Side question failed." };
     try {
+      const asked = request?.question ?? question;
+      const snapshot = sideQuestionContext(ctx.sessionManager.getBranch() as any);
       const context = {
         systemPrompt: SIDE_QUESTION_SYSTEM_PROMPT,
         messages: [{
           role: "user" as const,
-          content: [{ type: "text" as const, text: sideQuestionPrompt(question, sideQuestionContext(ctx.sessionManager.getBranch() as any)) }],
+          content: [{ type: "text" as const, text: sideQuestionPrompt(asked, request ? sideFollowUpContext(snapshot, request.previous) : snapshot) }],
           timestamp: Date.now(),
         }],
       };
-      const level = pi.getThinkingLevel();
+      const level = request ? request.level : pi.getThinkingLevel();
       const options: Record<string, unknown> = { signal: signal, sessionId: crypto.randomUUID() };
       if (level && level !== "off") options.reasoning = level;
       const registry: any = ctx.modelRegistry;
@@ -804,7 +868,16 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       }
       if (signal.aborted || answer?.stopReason === "aborted") return finish(undefined, "Side question cancelled.");
       if (answer?.stopReason === "error") return finish(undefined, `Side question failed: ${answer.errorMessage ?? "model error"}`);
-      return finish(`btw: ${question}\n\n${assistantText(answer) || "(no answer)"}`);
+      const text = assistantText(answer) || "(no answer)";
+      if (request?.remember && request.generation === sideGeneration) {
+        const history = [...request.previous, { question: request.question, answer: text }];
+        while (history.length > 1 && history.reduce((sum, item) => sum + item.question.length + item.answer.length, 0) > 40_000) {
+          history.shift();
+        }
+        sideHistory = history;
+      }
+      const output = `btw: ${request?.question ?? question}\n\n${text}`;
+      return finish(request?.warning ? `${request.warning}\n\n${output}` : output);
     } catch (error) {
       return finish(undefined, signal.aborted ? "Side question cancelled." : `Side question failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -904,6 +977,8 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       op: "commands",
       commands: HEADLESS_HANDLED_COMMANDS.map(({ name, description }) => ({ name, description })),
       capabilities: { autocompact: true },
+      intercept: headlessExtensionCommands(pi.getCommands()),
+      descriptions: extensionCommandDescriptions(pi.getCommands()),
     });
   }
 
@@ -927,13 +1002,18 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       }
       return;
     }
+    const history = sideHistoryCommand(args);
+    if (history !== undefined) {
+      headlessOutput(ctx, history);
+      return;
+    }
     if (!args) throw new Error("Usage: /btw <question>");
     if (headlessSideQuestion) throw new Error("A side question is already running. Wait for its answer or press Stop.");
-    const model = ctx.model;
-    if (!model) throw new Error("No model is selected.");
+    const request = prepareSideQuestion(ctx, args);
+    const model = request.model;
     const controller = new AbortController();
     headlessSideQuestion = controller;
-    const answer = answerSideQuestion(ctx, model, args, controller.signal).then(result => {
+    const answer = answerSideQuestion(ctx, model, args, controller.signal, request).then(result => {
       if (headlessSideQuestion === controller) headlessSideQuestion = null;
       if ("text" in result) headlessOutput(ctx, result.text);
       else ctx.ui.notify(result.error, "error");
@@ -971,6 +1051,46 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     }
     return { action: "handled" };
   });
+
+  /** Pi runs extension commands before input handlers; the shim sends these here first. */
+  async function runHeadlessExtensionCommand(payload: string, ctx: ExtensionContext): Promise<void> {
+    let request: { message?: unknown; images?: unknown };
+    try {
+      request = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    } catch {
+      ctx.ui.notify("Invalid bridge command.", "error");
+      return;
+    }
+    if (typeof request?.message !== "string") return;
+    const message = request.message;
+    try {
+      const parsed = parseSlashInvocation(message);
+      if (!parsed) return;
+      const adapted = parsed.name === "btw" ? null : routeExtensionCommand(message, pi.getCommands());
+      if (parsed.name !== "btw" && !adapted) {
+        if (request.images) throw new Error("Extension commands do not accept image attachments. Send images as an ordinary prompt.");
+        extensionCommands.dispatch(message.trim(), ctx);
+        return;
+      }
+      if (request.images) throw new Error(`/${parsed.name} does not accept image attachments.`);
+      if (parsed.name === "btw") {
+        await runHeadlessBuiltin("btw", parsed.args, message, ctx);
+        return;
+      }
+      if (adapted?.kind === "forward") {
+        extensionCommands.dispatch(adapted.message, ctx);
+        return;
+      }
+      if (adapted?.kind === "run") {
+        void extensionCommands.run(adapted.name, adapted.args, ctx).then(
+          text => { if (text && !lifecycleClosed) headlessOutput(ctx, text); },
+          error => { if (!lifecycleClosed) ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); },
+        );
+      }
+    } catch (error) {
+      headlessFailure(ctx, message, error instanceof Error ? error.message : String(error));
+    }
+  }
 
   /** Shim requests in a background Pi: per-session auto-compaction and Stop for /btw. */
   function runHeadlessControl(subcommand: string, args: string[], ctx: ExtensionContext): void {
@@ -1097,6 +1217,31 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
       return;
     }
     if (await handleBridgeManagement(cmd, send)) return;
+    const adapted = routeExtensionCommand(message, pi.getCommands());
+    if (adapted) {
+      if (Array.isArray(cmd.images) && cmd.images.length) {
+        throw new Error("Extension commands do not accept image attachments. Send images as an ordinary prompt.");
+      }
+      const ctx = latestCtx;
+      if (!ctx) throw new Error("Pi session is not ready.");
+      if (adapted.kind === "forward") {
+        extensionCommands.dispatch(adapted.message, ctx);
+        send(success(cmd.id, "prompt", {}));
+        return;
+      }
+      // Acknowledge at once; the extension's view or a subagent may take a while.
+      const owner = transport;
+      const epoch = owner?.connectionEpoch;
+      const later = (frame: unknown) => {
+        if (owner && owner === transport && owner.connected && owner.connectionEpoch === epoch) owner.send(frame);
+      };
+      send(success(cmd.id, "prompt", { agentInvoked: false }));
+      void extensionCommands.run(adapted.name, adapted.args, ctx).then(
+        text => { if (text) later({ type: "command_output", text }); },
+        error => later(notifyFrame(error instanceof Error ? error.message : String(error), "error")),
+      );
+      return;
+    }
     await waitForStoppedTurn();
     const route = routePaseoCommand(message, pi.getCommands(), piBuiltins);
     if (route.kind === "reject") throw new Error(route.message);
@@ -1176,6 +1321,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
             throw new Error("Reload must be sent as an ordinary prompt while Pi is idle.");
           }
           if (await handleBridgeManagement(cmd, send)) return;
+          if (routeExtensionCommand(cmd.message, pi.getCommands())) {
+            throw new Error(`/${parseSlashInvocation(cmd.message)!.name} must be sent as an ordinary prompt.`);
+          }
           const route = routePaseoCommand(cmd.message, pi.getCommands(), piBuiltins);
           if (route.kind === "reject") throw new Error(route.message);
           if (route.kind === "bridge") throw new Error(`/${route.name} must be sent as an ordinary prompt.`);
@@ -1254,7 +1402,11 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
         case "get_commands": {
           const commands = pi.getCommands();
           // Paseo keeps the last entry of a name, so bridge entries go last.
-          send(success(id, type, { commands: [...commands.filter(command => command.name !== "btw"), ...bridgeCommandEntries(commands)] }));
+          const described = describeExtensionCommands(commands);
+          const descriptions = extensionCommandDescriptions(commands);
+          const bridge = bridgeCommandEntries(commands).map(command =>
+            command.name === "btw" && descriptions.btw ? { ...command, description: descriptions.btw } : command);
+          send(success(id, type, { commands: [...described.filter(command => command.name !== "btw"), ...bridge] }));
           return;
         }
         case "compact": {
@@ -1590,6 +1742,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
 
   pi.on("session_start", async (event, ctx) => {
     cancelPendingRemoteUiRequests();
+    extensionCommands.close();
+    sideHistory = [];
+    sideGeneration += 1;
     lifecycleClosed = false;
     bindTerminalDialogs(ctx);
     lifecycleAbortController.abort();
@@ -1644,6 +1799,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
         : "Pi session closed before the command completed; its outcome is unknown.");
     }
     lifecycleClosed = true;
+    extensionCommands.close();
+    sideHistory = [];
+    sideGeneration += 1;
     takeover?.socket.destroy();
     takeover = null;
     takeoverBlockedFile = null;
@@ -1900,6 +2058,9 @@ export default function piPaseoBridge(pi: ExtensionAPI) {
     handler: (args, ctx) => {
       const [subcommand, payload = ""] = args.trim().split(/\s+/, 2);
       if (subcommand === SESSION_SWITCH_SUBCOMMAND) return runSessionSwitch(payload, ctx);
+      if (ctx.mode === "rpc" && subcommand === "headless-command") {
+        return runHeadlessExtensionCommand(args.trim().split(/\s+/)[1] ?? "", ctx);
+      }
       if (ctx.mode === "rpc" && (subcommand === "headless-autocompact" || subcommand === "headless-cancel")) {
         runHeadlessControl(subcommand, args.trim().split(/\s+/).slice(1), ctx);
         return Promise.resolve();
