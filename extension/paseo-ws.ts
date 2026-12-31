@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 /** The error a connection fails with when Paseo refuses its hello. */
-export const HELLO_REJECTED = "Paseo hello rejected";
+const HELLO_REJECTED = "Paseo hello rejected";
 
 export interface PaseoSocket {
   send(data: string): void;
@@ -117,25 +117,3 @@ export function createPaseoWsConnection(
 }
 
 export type PaseoWsConnection = ReturnType<typeof createPaseoWsConnection>;
-
-/** Use `first`, or the connection `fallback` opens if Paseo refuses the first hello. */
-export function withHelloFallback(first: PaseoWsConnection, fallback: () => PaseoWsConnection): PaseoWsConnection {
-  let current = first;
-  let closed = false;
-  const settled = first.ready.then(() => first, (error: Error) => {
-    if (closed || error.message !== HELLO_REJECTED) throw error;
-    current = fallback();
-    return current;
-  });
-  const ready = settled.then((conn) => conn.ready);
-  void ready.catch(() => {});
-  return {
-    ready,
-    request: async (build) => (await settled).request(build),
-    requestWithId: async (requestId, message) => (await settled).requestWithId(requestId, message),
-    close() {
-      closed = true;
-      current.close();
-    },
-  };
-}

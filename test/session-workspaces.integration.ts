@@ -207,8 +207,8 @@ test("pi finds a local daemon on a non-default port without PASEO_HOST", { skip,
   await assertImportsIntoSessionWorkspace(paseo, "55555555-5555-4555-8555-555555555555");
 });
 
-// A password-protected daemon admits its own machine's clients through the
-// local credential; pi needs no PASEO_PASSWORD, as Paseo's CLI does not.
+// A password-protected daemon admits its own machine's clients through its
+// owner endpoint; pi needs no PASEO_PASSWORD, as Paseo's CLI does not.
 test("pi imports into its own workspace on a password-protected daemon", { skip, timeout: 90_000 }, async t => {
   const paseo = await stockPaseo(t, { password: "correct horse battery staple" });
   await assertImportsIntoSessionWorkspace(paseo, "66666666-6666-4666-8666-666666666666");

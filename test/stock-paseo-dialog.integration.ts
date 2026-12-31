@@ -24,7 +24,7 @@ test("stock Paseo questions deliver each decision once to the original Pi callba
   const hostPackage = JSON.parse(await readFile(new URL("../../../../../../package.json", providerUrl), "utf8"));
   assert.equal(hostPackage.name, "@getpaseo/server");
   const [major, minor] = String(hostPackage.version).split(/[.-]/).map(Number);
-  assert.ok(major > 0 || minor >= 13, `stock Paseo ${hostPackage.version} is older than the supported minimum 0.13.0`);
+  assert.ok(major > 0 || minor >= 22, `stock Paseo ${hostPackage.version} is older than the supported minimum 0.22.0`);
   const { PiRpcAgentClient } = await import(providerUrl.href);
   const {createPaseoDaemon} = await import(new URL("../../../exports.js", providerUrl).href);
   const { PiCliRuntime } = await import(new URL("cli-runtime.js", providerUrl).href);
