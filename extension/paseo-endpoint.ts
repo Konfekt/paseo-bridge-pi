@@ -53,28 +53,16 @@ function readLock(home: string): { listen?: string; ownerEndpoint?: string } {
   }
 }
 
-function readLocalCredential(home: string): string | undefined {
-  try {
-    const token = fs.readFileSync(path.join(home, "local-credential"), "utf8").trim();
-    return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 interface PaseoWsTarget {
   url: string;
   /** Unix socket or Windows named pipe. No TCP connection is made for this target. */
   socketPath?: string;
-  /** The local daemon's credential, sent only to the endpoint its own lock file names. */
-  localCredential?: string;
 }
 
 /**
  * Where the bridge opens its WebSocket: `PASEO_HOST` for TCP or local sockets,
- * else the owner endpoint (Paseo 0.22 and newer) or the address the local daemon
- * published in `$PASEO_HOME/paseo.pid`,
- * else Paseo's default. Undefined when only the CLI can reach the daemon
+ * else the local daemon's owner endpoint or the address it published in
+ * `$PASEO_HOME/paseo.pid`, else Paseo's default. Undefined when only the CLI can reach the daemon
  * (relay/pairing URLs or SSH).
  */
 export function resolvePaseoWsTarget(env: NodeJS.ProcessEnv = process.env): PaseoWsTarget | undefined {
@@ -88,16 +76,12 @@ export function resolvePaseoWsTarget(env: NodeJS.ProcessEnv = process.env): Pase
   }
   const socketPath = localSocketPath(host || listen || "");
   if (socketPath) {
-    const local = listen !== undefined && socketPath === localSocketPath(listen);
-    const localCredential = local ? readLocalCredential(home) : undefined;
-    return { url: "ws://localhost/ws", socketPath, ...(localCredential ? { localCredential } : {}) };
+    return { url: "ws://localhost/ws", socketPath };
   }
   let endpoint: string | undefined;
   if (host) endpoint = tcpEndpoint(host);
   else if (listen === undefined) endpoint = DEFAULT_ENDPOINT;
   else endpoint = listenEndpoint && dialable(listenEndpoint);
   if (!endpoint) return undefined;
-  const local = listenEndpoint !== undefined && sameLocalEndpoint(endpoint, listenEndpoint);
-  const localCredential = local ? readLocalCredential(home) : undefined;
-  return { url: `ws://${endpoint}/ws`, ...(localCredential ? { localCredential } : {}) };
+  return { url: `ws://${endpoint}/ws` };
 }
